@@ -235,6 +235,32 @@ describe("confidenceSummary", () => {
     const summary = confidenceSummary(invoice);
     expect(summary.high).toBe(6);
     expect(summary.medium).toBe(1);
-    expect(summary.low).toBe(2);
+    expect(summary.low).toBe(1);
+    expect(summary.empty).toBe(1);
+    expect(summary.high + summary.medium + summary.low + summary.empty).toBe(9);
+  });
+
+  it("does not report a low read for a field the invoice does not have", () => {
+    // The clean fixture has no PO number, which is the common case: most
+    // invoices carry no PO and the model correctly returns null for it.
+    const summary = confidenceSummary(makeInvoice());
+    expect(summary.low).toBe(0);
+    expect(summary.empty).toBe(1);
+    expect(summary.high).toBe(8);
+  });
+
+  it("counts a vendor with an address but no name as empty", () => {
+    const summary = confidenceSummary(
+      makeInvoice({
+        vendor: {
+          name: null,
+          address: "1 Main St",
+          confidence: "medium",
+          reasoning: "",
+        },
+      }),
+    );
+    expect(summary.medium).toBe(0);
+    expect(summary.empty).toBe(2);
   });
 });

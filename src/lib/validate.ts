@@ -1,4 +1,8 @@
-import type { InvoiceExtraction, ExtractionFlag } from "./claude";
+import type {
+  InvoiceExtraction,
+  ExtractionFlag,
+  ExtractionConfidence,
+} from "./claude";
 
 const MONEY_TOLERANCE = 0.02;
 
@@ -162,25 +166,38 @@ export interface ConfidenceSummary {
   high: number;
   medium: number;
   low: number;
+  empty: number;
 }
 
 /**
  * Count per-field confidence levels for webhook consumers and UI summary.
  * Line items are not counted here because they share a single reasoning string.
+ *
+ * A field with no value is counted as empty rather than by its confidence. The
+ * prompt tells the model to null a field it cannot extract confidently, so the
+ * null arrives with a confidence attached, and an invoice that simply has no PO
+ * number was reporting a low-confidence read of a field that is not there.
  */
-export function confidenceSummary(invoice: InvoiceExtraction): ConfidenceSummary {
-  const summary: ConfidenceSummary = { high: 0, medium: 0, low: 0 };
-  const fields = [
-    invoice.invoice_number.confidence,
-    invoice.vendor.confidence,
-    invoice.bill_date.confidence,
-    invoice.due_date.confidence,
-    invoice.po_number.confidence,
-    invoice.subtotal.confidence,
-    invoice.tax.confidence,
-    invoice.total.confidence,
-    invoice.currency.confidence,
+export function confidenceSummary(
+  invoice: InvoiceExtraction,
+): ConfidenceSummary {
+  const summary: ConfidenceSummary = { high: 0, medium: 0, low: 0, empty: 0 };
+  const fields: Array<[ExtractionConfidence, boolean]> = [
+    [invoice.invoice_number.confidence, invoice.invoice_number.value !== null],
+    // vendor carries name and address instead of one value, so an empty vendor
+    // is a missing name; an address with no name is still nothing to bill
+    [invoice.vendor.confidence, invoice.vendor.name !== null],
+    [invoice.bill_date.confidence, invoice.bill_date.value !== null],
+    [invoice.due_date.confidence, invoice.due_date.value !== null],
+    [invoice.po_number.confidence, invoice.po_number.value !== null],
+    [invoice.subtotal.confidence, invoice.subtotal.value !== null],
+    [invoice.tax.confidence, invoice.tax.value !== null],
+    [invoice.total.confidence, invoice.total.value !== null],
+    [invoice.currency.confidence, invoice.currency.value !== null],
   ];
-  for (const c of fields) summary[c]++;
+  for (const [confidence, read] of fields) {
+    if (read) summary[confidence]++;
+    else summary.empty++;
+  }
   return summary;
 }
