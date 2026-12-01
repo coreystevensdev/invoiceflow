@@ -119,6 +119,28 @@ describe("toCsv", () => {
     expect(csv.split("\r\n")[0]).toContain("memo");
   });
 
+  it("leads with a byte-order mark", () => {
+    // The README claims UTF-8 with BOM and for a long time it did not emit one.
+    // Excel on Windows reads a BOM-less UTF-8 file as Windows-1252.
+    expect(toCsv([makeInvoice()], "summary").charCodeAt(0)).toBe(0xfeff);
+    expect(toCsv([makeInvoice()], "line_items").charCodeAt(0)).toBe(0xfeff);
+  });
+
+  it("puts the mark on the file and not in the rows", () => {
+    // The formatters are exported and composable, so a caller joining their
+    // output must not get a mark buried mid-file. One file, one mark.
+    expect(toSummaryCsv([makeInvoice()]).charCodeAt(0)).not.toBe(0xfeff);
+    expect(toLineItemCsv([makeInvoice()]).charCodeAt(0)).not.toBe(0xfeff);
+    expect([...toCsv([makeInvoice()], "summary")].filter((c) => c === "\ufeff")).toHaveLength(1);
+  });
+
+  it("still parses as a header row once the mark is stripped", () => {
+    const csv = toCsv([makeInvoice()], "summary");
+    const first = csv.replace(/^\ufeff/, "").split("\r\n")[0];
+
+    expect(first.startsWith("invoice_number,")).toBe(true);
+  });
+
   it("dispatches to the line-item formatter", () => {
     const csv = toCsv([makeInvoice()], "line_items");
     expect(csv.split("\r\n")[0]).toContain("line_description");
