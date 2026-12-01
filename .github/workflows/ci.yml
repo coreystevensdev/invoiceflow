@@ -9,6 +9,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege by default. Every job here checks out, builds and tests;
+# none pushes an image, comments on a pull request or needs OIDC, so the
+# write half of the default token was never used.
+permissions:
+  contents: read
+
 jobs:
   lint-and-build:
     runs-on: ubuntu-latest
