@@ -107,8 +107,9 @@ function FieldRow({
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const hasValue = field.value !== null && field.value !== undefined;
   const display =
-    field.value === null || field.value === undefined
+    !hasValue
       ? "-"
       : money && typeof field.value === "number"
         ? field.value.toLocaleString("en-US", {
@@ -125,24 +126,30 @@ function FieldRow({
     return String(field.value);
   };
 
-  const dotColor =
-    field.confidence === "high"
+  // A null value means the model read nothing here, which the prompt asks for
+  // when the field is not on the document at all. Painting that red says the
+  // extraction went wrong on an invoice that just has no PO number.
+  const dotColor = !hasValue
+    ? "bg-foreground/30"
+    : field.confidence === "high"
       ? "bg-green-500"
       : field.confidence === "medium"
         ? "bg-amber-500"
         : "bg-red-500";
-  const confidenceGlyph =
-    field.confidence === "high"
+  const confidenceGlyph = !hasValue
+    ? "·"
+    : field.confidence === "high"
       ? "●"
       : field.confidence === "medium"
         ? "◐"
         : "○";
-  const confidenceWord =
-    field.confidence === "high"
-      ? "High"
+  const confidenceNote = !hasValue
+    ? "No value read."
+    : field.confidence === "high"
+      ? "High confidence."
       : field.confidence === "medium"
-        ? "Medium"
-        : "Low";
+        ? "Medium confidence."
+        : "Low confidence.";
 
   const startEditing = () => {
     setDraft(draftFromField());
@@ -259,7 +266,7 @@ function FieldRow({
           >
             {confidenceGlyph}
           </span>
-          <span className="sr-only">{confidenceWord} confidence.</span>
+          <span className="sr-only">{confidenceNote}</span>
           {field.reasoning && (
             <button
               type="button"
@@ -872,6 +879,12 @@ export function ResultsView({
           {", "}
           <b className="text-red-700 dark:text-red-400">{summary.low} low</b>
           <span className="ml-1">confidence</span>
+          {summary.empty > 0 && (
+            <span className="ml-1 text-foreground/60">
+              {"· "}
+              {summary.empty} not on the invoice
+            </span>
+          )}
         </span>
       </div>
 
