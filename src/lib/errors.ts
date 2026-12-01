@@ -17,6 +17,7 @@ export type ExtractionErrorCode =
   | "non-PDF"
   | "not-an-invoice"
   | "model-API-failure"
+  | "model-credits-exhausted"
   | "rate-limited"
   | "extraction-timeout"
   | "cost-budget-exceeded"
@@ -94,6 +95,13 @@ export const ERROR_DESCRIPTIONS: Record<ExtractionErrorCode, ErrorDescription> =
       nextStep:
         "Check whether the PDF is unusually large or complex. If it's legitimate, contact the operator to raise the cap.",
     },
+    "model-credits-exhausted": {
+      title: "This deployment is out of model credits",
+      message:
+        "Extraction runs against Anthropic's API and this deployment's balance is empty. Nothing is wrong with your file.",
+      nextStep:
+        "Topping up is the operator's job, not yours, and unlike the monthly budget below it does not reset on a schedule. Try again later.",
+    },
     "monthly-budget-exhausted": {
       title: "Free tier exhausted for the month",
       message:
@@ -109,6 +117,9 @@ export const STATUS_BY_CODE: Record<ExtractionErrorCode, number> = {
   "non-PDF": 415,
   "not-an-invoice": 422,
   "model-API-failure": 502,
+  // 503 like pdf-reader-unavailable, and not 502: the model is reachable and
+  // working, this end of it has no money.
+  "model-credits-exhausted": 503,
   "rate-limited": 429,
   "extraction-timeout": 504,
   "cost-budget-exceeded": 429,
