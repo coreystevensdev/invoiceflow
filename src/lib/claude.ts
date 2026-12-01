@@ -1,7 +1,7 @@
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { ExtractionError } from "./errors";
+import { ExtractionError, type ExtractionErrorCode } from "./errors";
 import {
   computeCost,
   exceedsBudget,
@@ -183,6 +183,22 @@ export interface ExtractInvoiceOptions {
    * to populate it. Defaults to no custom fields.
    */
   customFields?: CustomField[];
+}
+
+/**
+ * An exhausted Anthropic balance arrives as a 400 whose message names it, with
+ * no distinct error type or code to match on. Matching the text is fragile, so
+ * a miss falls through to model-API-failure, which is where every one of these
+ * used to land: a 502 telling the uploader Anthropic was broken when the real
+ * answer was that this deployment had run out of money. The two have nothing in
+ * common to act on.
+ */
+export function isCreditExhausted(err: unknown): boolean {
+  return (
+    err instanceof APIError &&
+    err.status === 400 &&
+    /credit balance is too low/i.test(err.message ?? "")
+  );
 }
 
 function isRetryable(err: unknown): boolean {
@@ -411,7 +427,10 @@ export async function extractInvoice(
 
   const message =
     lastError instanceof Error ? lastError.message : "Unknown extraction failure.";
-  throw new ExtractionError("model-API-failure", message, {
+  const code: ExtractionErrorCode = isCreditExhausted(lastError)
+    ? "model-credits-exhausted"
+    : "model-API-failure";
+  throw new ExtractionError(code, message, {
     duration_ms: Date.now() - start,
   });
 }
