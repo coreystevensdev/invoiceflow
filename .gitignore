@@ -76,3 +76,6 @@ eval-results/raw/*.json
 # Eval fixture PDFs and text sidecars -- reproducible artifacts from eval:generate
 scripts/eval/fixtures/**/*.pdf
 scripts/eval/fixtures/**/*.txt
+
+# vitest writes here under --reporter=json
+.vitest/
