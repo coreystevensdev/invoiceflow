@@ -186,17 +186,28 @@ export interface ExtractInvoiceOptions {
 }
 
 /**
- * An exhausted Anthropic balance arrives as a 400 whose message names it, with
- * no distinct error type or code to match on. Matching the text is fragile, so
- * a miss falls through to model-API-failure, which is where every one of these
- * used to land: a 502 telling the uploader Anthropic was broken when the real
- * answer was that this deployment had run out of money. The two have nothing in
- * common to act on.
+ * An exhausted Anthropic balance arrives as a 400. A miss falls through to
+ * model-API-failure, which is where every one of these used to land: a 502
+ * telling the uploader Anthropic was broken when the real answer was that this
+ * deployment had run out of money.
+ *
+ * Two signals, because neither is sufficient alone. `type` is the structured
+ * one and the SDK says to prefer it: the docstring on `apiMessage` reads "its
+ * wording can change, so don't match on it." But there is no `error_code` for
+ * an empty balance, and `BillingErrorObject` carries only `message` and `type`,
+ * so `type` is as structured as this case gets, and whether Anthropic sends
+ * `billing_error` rather than `invalid_request_error` for it is not something
+ * this repo can verify without draining the balance to find out. The sentence
+ * match stays as the path that is known to work.
+ *
+ * Deliberately still gated on 400. A `billing_error` at another status is a
+ * billing problem of some other kind, and this maps to copy that says the
+ * balance is empty.
  */
 export function isCreditExhausted(err: unknown): boolean {
+  if (!(err instanceof APIError) || err.status !== 400) return false;
   return (
-    err instanceof APIError &&
-    err.status === 400 &&
+    err.type === "billing_error" ||
     /credit balance is too low/i.test(err.message ?? "")
   );
 }

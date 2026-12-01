@@ -8,6 +8,11 @@ function apiError(status: number, message: string): APIError {
   return new APIError(status, undefined, message, undefined);
 }
 
+// The SDK reads `type` off body.error.type, so a typed error needs a body.
+function typedError(status: number, type: string, message: string): APIError {
+  return new APIError(status, { error: { type, message } }, undefined, undefined);
+}
+
 describe("isCreditExhausted", () => {
   it("recognises the 400 Anthropic sends on an empty balance", () => {
     const err = apiError(
@@ -24,6 +29,27 @@ describe("isCreditExhausted", () => {
   it("does not claim a 500 or a 429 is a billing problem", () => {
     expect(isCreditExhausted(apiError(500, "credit balance is too low"))).toBe(false);
     expect(isCreditExhausted(apiError(429, "credit balance is too low"))).toBe(false);
+  });
+
+  it("recognises a structured billing_error without reading the sentence", () => {
+    // The SDK's own guidance: "its wording can change, so don't match on it."
+    // A 400 typed billing_error counts even when the message says nothing
+    // about credit, which is the case a reworded message would produce.
+    const err = typedError(400, "billing_error", "Your plan cannot complete this request.");
+
+    expect(isCreditExhausted(err)).toBe(true);
+  });
+
+  it("does not treat a billing_error at another status as an empty balance", () => {
+    // Deliberately narrow: this maps to copy that says the balance is empty,
+    // and a billing_error outside 400 is some other billing problem.
+    expect(isCreditExhausted(typedError(403, "billing_error", "Organization on hold."))).toBe(false);
+  });
+
+  it("leaves an ordinary typed 400 alone", () => {
+    expect(
+      isCreditExhausted(typedError(400, "invalid_request_error", "messages.0: image too large")),
+    ).toBe(false);
   });
 
   it("is false for anything that is not an APIError", () => {
