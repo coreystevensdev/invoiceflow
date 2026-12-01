@@ -121,7 +121,7 @@ jobs:
               fh.write(f"summary={failing} of {total} fixtures failed ({pct:.1f}% pass rate)\n")
           PY
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: weekly-eval-results
           path: |
