@@ -127,11 +127,17 @@ export function toLineItemCsv(invoices: InvoiceExtraction[]): string {
 
 export type CsvFormat = "summary" | "line_items";
 
+// Excel on Windows reads a UTF-8 file without this as Windows-1252, which turns
+// a vendor name like "Ação" into mojibake in the first column a user looks at.
+// On the entry point rather than in the two formatters, so callers composing
+// CSV text still get clean rows and only the downloaded file carries it.
+const BOM = "\ufeff";
+
 export function toCsv(
   invoices: InvoiceExtraction[],
   format: CsvFormat,
 ): string {
-  return format === "summary"
-    ? toSummaryCsv(invoices)
-    : toLineItemCsv(invoices);
+  const body =
+    format === "summary" ? toSummaryCsv(invoices) : toLineItemCsv(invoices);
+  return BOM + body;
 }

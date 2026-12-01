@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://invoiceflow-cs.vercel.app"><img src="https://img.shields.io/badge/live--demo-invoiceflow--cs.vercel.app-2563eb?style=flat" alt="Live demo"></a>
   <a href="https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml"><img src="https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/tests-173-brightgreen.svg" alt="173 tests">
+  <img src="https://img.shields.io/badge/tests-176-brightgreen.svg" alt="176 tests">
   <img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="MIT License">
 </p>
 
@@ -13,7 +13,7 @@
 
 **[Try it now](https://invoiceflow-cs.vercel.app): drop a PDF or invoice image, get structured JSON back.**
 
-Uploads PDFs or images of invoices and extracts vendor, line items, tax, total, and due date as structured JSON. Each extracted field includes the source text Claude used to derive it, surfaced via keyboard-accessible tooltips. Supports batch uploads, exports to CSV (QuickBooks or Xero format), and POST-to-webhook forwarding. Define custom fields on the landing page to extract domain-specific data beyond the standard nine.
+Uploads PDFs or images of invoices and extracts vendor, line items, tax, total, and due date as structured JSON. Each extracted field includes the source text Claude used to derive it, surfaced via keyboard-accessible tooltips. Supports batch uploads, CSV export in two row shapes (one per invoice or one per line item), and POST-to-webhook forwarding. Define custom fields on the landing page to extract domain-specific data beyond the standard nine.
 
 ## If you only read one thing
 
@@ -23,7 +23,7 @@ Uploads PDFs or images of invoices and extracts vendor, line items, tax, total, 
   pinned temperature, so a 99%-per-fixture system would still sweep about 22% of
   the time. It also carries the key-order finding, which is the one real result
   here.
-- **[Known limitations](#known-limitations)** names seven specific gaps, including
+- **[Known limitations](#known-limitations)** names eight specific gaps, including
   that the 20-per-hour extract cap is really 20 per hour per instance under
   horizontal scale.
 - **[How this was built](#how-this-was-built)** is what constrains the model
@@ -63,7 +63,7 @@ Drop any PDF or invoice image and get structured JSON back. Claude reads the doc
 <td width="50%"><img src="public/screenshots/extract-json-v2.png" alt="JSON view tab showing the api/extract response shape"></td>
 </tr>
 <tr>
-<td width="50%"><img src="public/screenshots/csv-export-v2.png" alt="CSV export buttons for QuickBooks and Xero schemas"></td>
+<td width="50%"><img src="public/screenshots/csv-export-v2.png" alt="CSV export buttons for the summary and line-item row shapes"></td>
 <td width="50%"><img src="public/screenshots/error-state-v2.png" alt="Typed error surface with code, retry guidance, and correlation id"></td>
 </tr>
 </table>
@@ -150,7 +150,7 @@ src/
 │   ├── robots.ts, sitemap.ts         SEO surfaces
 │   ├── api/extract-stream/route.ts   SSE path the live page uses
 │   ├── api/extract/route.ts          One-shot: PDF text via pdf-parse, or image via Claude vision
-│   ├── api/csv/route.ts              Invoice JSON to CSV (QBO or Xero)
+│   ├── api/csv/route.ts              Invoice JSON to CSV (summary or line items)
 │   ├── api/webhook/route.ts          Invoice JSON to POST at a user URL
 │   └── schema.jsonld/route.ts        SoftwareApplication structured data
 ├── components/
@@ -244,7 +244,7 @@ Keyboard-operable everywhere, `aria-live` status updates during extraction, icon
 
 ### Universal CSV schema
 
-Imports cleanly into QuickBooks Online's CSV importer, into Xero, and opens in Excel and Google Sheets. ISO-8601 dates, numeric money, UTF-8 with BOM.
+One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake.
 
 ### Prompt caching
 
@@ -372,7 +372,8 @@ A few honest gaps:
 - **Model pricing is hard-coded in `src/lib/cost.ts`.** Adding a new model means adding a pricing row, or the anomaly cap silently fails open. Documented in the file header.
 - **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
 - **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
-- **Unit and integration tests cover library and route handlers.** Sixteen Vitest files totalling 173 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (20), `claude-stream.ts` (17), `ssrf-guard.ts` (13), the eval scorer (15), `csv.ts` (9), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 9, `csv` 6, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (6). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
+- **The CSV is a generic schema, not a vendor one, and no third-party import has ever been tested.** The columns are this app's own field names (`invoice_number`, `vendor_name`), not the headers QuickBooks Online or Xero expect, so either one needs its column-mapping step. The README claimed for months that both importers took the file directly, and the two formats were labelled QuickBooks and Xero when what actually differs between them is row granularity.
+- **Unit and integration tests cover library and route handlers.** Sixteen Vitest files totalling 176 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (20), `claude-stream.ts` (17), `ssrf-guard.ts` (13), the eval scorer (15), `csv.ts` (12), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 9, `csv` 6, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (6). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
 
 ## Deploy
 
