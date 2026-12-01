@@ -1069,9 +1069,9 @@ export function ResultsView({
         </div>
         <p className="mt-2 text-xs text-foreground/50">
           Summary is one row per invoice (vendor, dates, totals). Line-items is
-          one row per item. Both use this app's own column names, so an
-          accounting importer will ask you to map them. JSON gives the full
-          extraction response for custom integrations.
+          one row per item. Both use column names from this app rather than
+          from an accounting package, so an importer will ask you to map them.
+          JSON gives the full extraction response for custom integrations.
         </p>
         <TellsightCta variant="single" />
       </div>
