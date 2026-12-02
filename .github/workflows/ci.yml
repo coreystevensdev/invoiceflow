@@ -50,7 +50,10 @@ jobs:
         run: npm run lint
 
       - name: Test
-        run: npm test
+        # --coverage so the thresholds in vitest.config.ts are enforced. They are
+        # a ratchet under measured coverage, not a target, so this fails on a real
+        # drop and not on instrumentation variance.
+        run: npm run test:coverage
 
       - name: README test count matches what vitest collects
         run: |
