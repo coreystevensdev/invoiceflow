@@ -15,6 +15,13 @@
 
 Uploads PDFs or images of invoices and extracts vendor, line items, tax, total, and due date as structured JSON. Each extracted field includes the source text Claude used to derive it, surfaced via keyboard-accessible tooltips. Supports batch uploads, CSV export in two row shapes (one per invoice or one per line item), and POST-to-webhook forwarding. Define custom fields on the landing page to extract domain-specific data beyond the standard nine.
 
+## Engineering at a glance
+
+- PDF text and vision extraction with schema-validated output and source evidence.
+- Batch processing, CSV export and webhook forwarding.
+- In-memory processing, typed errors and webhook SSRF safeguards.
+- Reported evaluation on 150 invoices; see accuracy section for sampling limitations.
+
 ## If you only read one thing
 
 - **[Extraction accuracy](#extraction-accuracy)** is the measurement and the
