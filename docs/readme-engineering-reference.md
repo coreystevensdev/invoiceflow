@@ -1,0 +1,240 @@
+# Engineering reference
+
+Implementation details, evaluation methodology and limitations. See the [project README](../README.md) for setup, routes and the demo.
+
+## File layout
+
+Selected application and evaluation files. The 150 fixture directories are omitted; the [fixture README](../scripts/eval/fixtures/README.md) describes their layout.
+
+```
+src/
+├── app/
+│   ├── page.tsx                      Upload UI + reasoning tooltips
+│   ├── batch-view.tsx                Multi-file results table
+│   ├── results-view.tsx              Single-invoice result + field tooltips
+│   ├── layout.tsx                    Metadata, OG, Twitter, JSON-LD link
+│   ├── globals.css                   :focus-visible ring + reduced-motion guard
+│   ├── not-found.tsx                 404
+│   ├── opengraph-image.tsx           Generated OG image
+│   ├── robots.ts, sitemap.ts         SEO surfaces
+│   ├── api/extract-stream/route.ts   SSE path the live page uses
+│   ├── api/extract/route.ts          One-shot: PDF text via pdf-parse, or image via Claude vision
+│   ├── api/csv/route.ts              Invoice JSON to CSV (summary or line items)
+│   ├── api/webhook/route.ts          Invoice JSON to POST at a user URL
+│   └── schema.jsonld/route.ts        SoftwareApplication structured data
+├── components/
+│   ├── error-state.tsx               ErrorState for all 10 error categories
+│   ├── pdf-preview.tsx               Canvas-rendered PDF + bbox highlight overlay
+│   ├── pdfjs-dist-webpack.d.ts       Types for the legacy canvas build
+│   ├── extraction-status.tsx         Per-field progress during streaming
+│   ├── preview-card.tsx              Thumbnail + filename per queued file
+│   ├── custom-fields-manager.tsx     Define extra fields at runtime
+│   ├── privacy-section.tsx           Zero-retention copy block (landing + results)
+│   ├── loom-embed.tsx                Demo video
+│   ├── tellsight-cta.tsx             Cross-link to the related project
+│   └── upgrade-browser-notice.tsx
+├── lib/
+│   ├── claude.ts                     System prompt + Zod schema + extractInvoice()
+│   │                                 (key order is load-bearing, guarded by
+│   │                                 claude-schema-order.test.ts)
+│   ├── claude-stream.ts              SSE encoder + partial-field parser
+│   ├── pdf.ts                        pdf-parse wrapper with typed errors
+│   ├── validate.ts                   Cross-field validation
+│   ├── csv.ts                        Summary + line-item CSV formatters
+│   ├── errors.ts                     ExtractionErrorCode union + toErrorResponse
+│   ├── log.ts                        Structured correlation-ID logger (allowlist)
+│   ├── cost.ts                       Rolling-median cost ceiling
+│   ├── rate-limit.ts                 Sliding-window limiter
+│   ├── limits.ts                     Size and page ceilings in one place
+│   ├── ssrf-guard.ts                 Blocks webhook URLs pointing at private ranges
+│   ├── custom-fields.ts              Runtime field definitions to schema
+│   └── site.ts                       Canonical URL helper
+└── proxy.ts                          Next.js 16 middleware: nonce CSP, HSTS
+
+scripts/
+├── eval/
+│   ├── runner.ts                     Scores the corpus, writes the run JSON
+│   ├── score.ts                      Field-level comparison rules
+│   ├── score.test.ts                 Unit tests for those rules
+│   ├── report.ts                     Renders a run into the README's table
+│   ├── types.ts                      Shared shapes for a run and a fixture
+│   ├── generate-synthetic.ts         Builds the fixture PDFs from expected.json
+│   ├── probe-fixture.ts              Samples one fixture repeatedly for a real rate
+│   ├── corpus-fingerprint.ts         Hashes the corpus so a run names what it scored
+│   └── fixtures/                     150 fixtures, expected.json + meta.json each
+├── git-hooks/pre-push                Runs lint and tests before a push
+├── banner.mjs                        Generates the README's social banner
+├── copy-pdf-worker.mjs               postinstall: vendors the pdf.js worker
+├── sample-pdf.mjs                    Builds the sample invoice the app offers
+├── scanned-fixture.mjs               Renders a fixture as a scan for the OCR path
+├── screenshots.mjs                   Captures the README screenshots
+└── test-ocr-fallback.mjs             Exercises the OCR path against a scan
+```
+
+## Design system
+
+InvoiceFlow uses a **Ledger Paper** design system: paper-white canvas (`#FAFAF6`), ink-navy accent (`#0C2D5C`), and JetBrains Mono for all extracted values. A 28px ruled-grid background evokes a legal pad, and legal-pad yellow (`#FFF5B8`) is reserved for source-highlight hover and used nowhere else.
+
+## Design decisions
+
+Each of these has a longer write-up as an ADR in [`docs/adr/`](adr/) covering context, alternatives considered, and consequences accepted.
+
+### Per-field confidence and reasoning
+
+Standard scalar fields use `{reasoning, confidence, value}`; vendor and line items have their own object shapes. Source reasoning and confidence are model-generated, not independently verified or calibrated. Hover or focus a field to see the source-cited reasoning. The tooltip is keyboard-accessible (Tab to reveal, Escape to dismiss) and wired to the field via `aria-describedby`.
+
+### Click-to-highlight
+
+Hover or focus any extracted field and the source region in the original document is highlighted. Image inputs and PDF inputs both work, by different paths. For images, Claude vision is asked to prefix every reasoning string with a `[bbox: x, y, w, h]` tag in normalized 0..1 coordinates; the client parses the prefix off and overlays an indigo box on the source region. For PDFs, the file renders to a `<canvas>` via PDF.js, `getTextContent()` provides per-text-item positions, and the client substring-matches each extracted field's value against those positions to derive the same overlay coordinates. PDF.js is lazy-loaded only after a successful extraction (~600KB chunk; absent on the landing-page bundle). On older iOS Safari versions where the legacy build's iterator-helper polyfills don't reach, the component degrades gracefully: the source PDF stays visible via the browser's native PDF viewer, the highlight overlay is silently disabled. That fallback was established against pdfjs-dist v5 on real devices and has not been re-tested since the bump to v6, so it may now be unnecessary rather than load-bearing.
+
+### Inline editing
+
+Click any field value in the results panel to swap the display for an input. Money fields parse to numbers via `parseFloat`, dates and strings save as-is, Enter or blur commits, Escape cancels. CSV export and webhook fire use the edited values, not the original extraction. State resets when a new file is uploaded.
+
+### Two-pass validation
+
+Claude flags cross-field issues during extraction. A deterministic pass in `lib/validate.ts` runs independently and merges its findings. Either alone misses things the other catches.
+
+### Application data retention
+
+No application database, authentication or stored invoice history. This describes application behavior, not the model provider's retention policy; webhook forwarding sends invoice data to the selected destination. Uploaded PDFs process in memory within a single Vercel Function execution. The structured logger in `src/lib/log.ts` constrains payloads to the sixteen keys enumerated on `StructuredPayload`, plus the `correlation_id` it binds itself. Fifteen of those values are numbers or fixed strings. The exception is `note`, a free-form string used for operator diagnostics such as a malformed `MONTHLY_BUDGET_USD` value or a retry reason; no call site passes extracted content through it. Field values and PDF bytes never reach the log stream.
+
+### Typed error taxonomy
+
+Ten error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `model-API-failure`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
+
+### Strict nonce-based CSP
+
+`src/proxy.ts` generates a per-request nonce, sets the CSP header, and ships HSTS, Referrer-Policy, X-Content-Type-Options, and Permissions-Policy alongside it. Production scripts use nonce-based CSP without `'unsafe-inline'`; development styles allow it. JSON-LD structured data is served at a dedicated `/schema.jsonld` route rather than as an inline `<script>`, because the strict CSP would block it.
+
+### Accessibility features (WCAG 2.1 AA target)
+
+Keyboard navigation, `aria-live` status updates during extraction, icon and text status indicators (color is never the only signal), `prefers-reduced-motion` honored globally, visible focus rings. These features do not establish full WCAG conformance.
+
+### Universal CSV schema
+
+One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake.
+
+### Prompt caching
+
+The system prompt is 2,859 characters, roughly 714 tokens, and carries `cache_control: { type: "ephemeral" }`. Whether that creates a cache entry is not something this repo has measured. `claude-sonnet-4-6` has a 1,024-token minimum cacheable prefix, and a prompt below it is processed without caching and without an error, so the breakpoint may be inert. The prefix spans system plus tools, so the output schema the SDK appends may carry it over the line; that is the part nobody has checked. `cost.ts` prices `cache_creation_input_tokens` and `cache_read_input_tokens` correctly but nothing asserts either is non-zero, which is exactly how Anthropic says to detect a prompt that was not cached.
+
+### Structured output
+
+The one-shot path uses `messages.parse()` with `zodOutputFormat` and a Zod schema (extended at runtime for custom fields). The streaming path uses `messages.stream()`, prompt-based JSON constraints and a partial JSON parser; the final output is validated with `InvoiceExtractionSchema.safeParse`. Intermediate fields are provisional. The streaming path validates only the base schema, so custom fields are not retained in its final result.
+
+### Cost and retry safety
+
+90-second Claude timeout, max 2 retries with exponential backoff, 3× rolling-median cost ceiling, and an absolute first-request guard. Constants and roles in the table below.
+
+## Why Claude
+
+The project uses Claude instead of OCR plus rules for these design reasons:
+
+1. An invoice's structure (vendor name vs line item vs grand total) requires understanding what an invoice *is*, not just transcribing characters. A general-purpose model avoids training a project-specific extraction model or maintaining per-layout rules.
+2. `messages.parse(...)` with `zodOutputFormat(InvoiceExtractionSchema)` validates the response against a Zod schema inside the SDK. Malformed output throws at the SDK boundary, so the rest of the codebase can trust the shape.
+3. Each field comes back with its own reasoning string citing the source text. The tooltip displays model-generated evidence for human review; schema validation does not establish factual correctness.
+4. Prompt caching is supported via `cache_control`. The system prompt requests ephemeral caching, but cache hits and savings are not established.
+5. Confidence and cross-field flags come from the same call. No second model, no ensembling.
+
+Alternatives considered:
+
+| Option | Why not |
+|---|---|
+| OCR only (Tesseract, AWS Textract) | Returns characters. Structure inference still requires a second model or hand-written rules. |
+| Regex over extracted text | Breaks on every new invoice layout. Maintenance grows without bound. |
+| Fine-tuned extraction model | Needs labeled data and an ML ops loop. Out of scope for this scale. |
+| Other frontier LLMs (GPT-4 class, Gemini) | Not benchmarked here. Anthropic's Zod output helper and caching support were selection factors. `CLAUDE_MODEL` changes the Anthropic model, not the provider. |
+
+## Cost model
+
+Illustrative estimated per-extraction cost for a single-page invoice (~1,500 input tokens, ~800 output tokens), using repository-configured rates, not a live pricing quote. Caching estimates are hypothetical, not measured:
+
+| Model | Input $/MTok | Output $/MTok | Per extraction | Steady state with caching |
+|---|---|---|---|---|
+| `claude-haiku-4-5` | $1 | $5 | ~ $0.006 | ~ $0.005 |
+| `claude-sonnet-4-6` (default) | $3 | $15 | ~ $0.017 | ~ $0.014 |
+| `claude-opus-4-7` | $15 | $75 | ~ $0.083 | ~ $0.070 |
+
+Sonnet 4.6 is the default and the model used in the committed evaluation. Haiku and Opus are configurable alternatives; the repository does not establish comparative accuracy for these models. The configured Opus rates are five times Sonnet's.
+
+### Defense in depth
+
+Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
+
+| Guard | Value | Role |
+|---|---|---|
+| `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request |
+| `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice with exponential backoff, then surface `model-API-failure` |
+| `EXTRACTION_TIMEOUT_MS` | 90,000 | `AbortSignal.timeout`; slow calls fail as `extraction-timeout` |
+| `ABSOLUTE_CEILING_USD` | $1.00 | After the API call, results above this cost are rejected as `cost-budget-exceeded`, even before history is available. |
+| `CAP_MULTIPLIER × rolling median` | 3× | Once `MIN_SAMPLES` extractions are on record, observed costs above 3× the median trigger result rejection. This detects unusually expensive calls after usage is incurred. |
+| `MIN_SAMPLES` | 5 | Samples required before the median layer arms. Below it only the absolute ceiling applies, so one cheap first extraction cannot set a hair-trigger baseline for the next. |
+
+`cost_usd` prices cache writes at 1.25× and cache reads at 0.1× the input rate, the same way Anthropic bills them. Counting only uncached `input_tokens` would subtract the cached prefix from every request, and since that prefix is the same for all of them, dropping it inflates the ratio between two ordinary invoices. The median layer compares ratios, so it would abort real extractions while believing it had caught an anomaly.
+
+Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
+
+## Extraction accuracy
+
+The committed November 22, 2026 run (`claude-sonnet-4-6`, fingerprint `2d964d0d2d0d`) covers 150 invoices. `npm run eval` runs generated or supplied ground-truth invoices through the real
+extraction path and scores nine fields each against `expected.json`; `npm run eval:report`
+writes the result to [`eval-results/accuracy-table.md`](../eval-results/accuracy-table.md) and
+the per-failure detail to [`eval-results/failures.md`](../eval-results/failures.md). Both files
+are generated, never hand-edited. The [scorer](../scripts/eval/score.ts) uses normalized string and date comparisons, a numeric tolerance of 0.01 and treats unspecified expected values as matches. Line items, source-evidence accuracy and confidence calibration are outside the nine-field score.
+
+| Metric | Value |
+|---|---|
+| Invoice pass rate | 100.0% (150/150) |
+| Field accuracy | 100.0% (1350/1350) |
+
+One sample per invoice, and `temperature` is not pinned (the API refuses it
+alongside structured output), so a clean sweep is weaker evidence than it looks:
+if each invoice independently passed 99% of the time, a 150/150 run would still
+happen about 22% of the time. Read it as "no fixture failed on this run" rather
+than as a per-invoice success rate. `scripts/eval/probe-fixture.ts` samples a
+single fixture repeatedly when a specific one needs a real rate.
+
+All nine scored fields pass on every fixture, and two separate changes got it there. Only one
+of them is an extraction improvement, so they are worth keeping apart. 35 fixtures had a printed
+subtotal that disagreed with their own line items, because `subtotal` and `lineItems` were
+authored as independent fields; reconciling them stopped those fixtures scoring a transcription
+of their own arithmetic error as correct, which is a corpus fix. s074 started being answered
+correctly, which is a schema fix.
+
+s074 is kept as the one deliberate mismatch so critical rule 9 in `EXTRACTION_SYSTEM_PROMPT` has
+something to exercise: report the figure the document prints, never one you calculate. It prints
+641.60 where its two items sum to 593.60, and the printed figure is the one consistent with the
+printed tax and total. Rule 9 fixed two sibling fixtures and broke none across all 1,350 field
+comparisons, but left s074 a coin flip.
+
+What closed it was key order rather than wording. Key order is generation order in structured
+output, so `{ value, confidence, reasoning }` had the model emit the number and then justify it:
+one sample returned 593.60 with reasoning reading "the rule says report what the document prints.
+Printed subtotal is 641.60." The reasoning reaches the right answer and the value field already
+holds the wrong one. Reversed to reasoning-first, s074 went 4 of 10 to 10 of 10, Fisher
+p = 0.0108. One fixture and one model, so the claim is that the ordering matters here, not a
+general effect size.
+
+The corpus costs about $1.40 to run, roughly a cent an invoice.
+
+The paid live-model evaluation is separate from per-commit CI. Generate synthetic fixture PDFs with `npm run eval:generate` before running it.
+
+## Verification and ongoing evaluation
+
+AI-assisted development was used. The one-shot schema boundary, final streaming validation, typed error mapping, and webhook SSRF safeguards are implemented in the linked source files. The schema order regression is guarded by [a unit test](../src/lib/claude-schema-order.test.ts); the fixture-specific experiment above is the evidence for the ordering choice.
+
+The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is configured for Mondays at 09:30 UTC and manual dispatch. It checks for an API key, generates fixtures, runs the paid evaluation and uploads results. It opens an issue when three or more executed fixtures fail. This operational threshold is a monitoring heuristic, not a statistical guarantee. Current secret availability and future runs are not guaranteed.
+
+## Known limitations
+
+- **No application persistence.** Workflows needing invoice history or resume-on-failure require additional storage.
+- **In-memory rate limiter and cost history.** Per Fluid Compute instance, not globally shared. The 20/hr extract cap is effectively 20/hr × instance count under horizontal scale. Migration target is Redis or Vercel KV.
+- **Scanned-PDF support routes through Claude vision, not local OCR.** When `pdf-parse` returns no text layer, the raw PDF is sent to Claude as a `document` content block. This keeps the pipeline single-vendor (no Tesseract/Textract dependency) and gets you ~5-10x the cost of a digital extraction. Handwriting accuracy depends on Claude vision's quality; some scrawled receipts will still come back with low confidence flags.
+- **Model pricing requires configuration.** The built-in map in `src/lib/cost.ts` can be extended or overridden with `MODEL_PRICING_USD`. Both extraction routes reject unpriced models before calling Claude; malformed overrides fall back to the built-in map and log a diagnostic.
+- **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
+- **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
+- **CSV uses a generic schema.** The columns use app-specific names (`invoice_number`, `vendor_name`); third-party accounting imports have not been tested and may require mapping. Summary and line-item formats differ by row granularity.
+- **Unit and integration tests cover library and route handlers.** Sixteen Vitest files totalling 179 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (20), `claude-stream.ts` (17), `ssrf-guard.ts` (13), the eval scorer (15), `csv.ts` (12), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 9, `csv` 6, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
+- **Line coverage is 66.66% and branch coverage 48.68%**, measured 2026-12-01 and now enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. The gap is concentrated exactly where the SDK is mocked: `claude.ts` sits at 19.8% and `claude-stream.ts` at 53.8%, so request building and streaming get far less exercise than the pure logic around them. CI enforces thresholds of 66% lines, 48% branches, 65% statements and 78% functions.
+- **Streaming and custom fields.** The single-file UI uses streaming, whose completed result is validated against the base schema. The one-shot endpoint uses the extended custom-field schema. No application code was changed to address this difference.
