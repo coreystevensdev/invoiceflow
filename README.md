@@ -11,14 +11,14 @@
 
 # InvoiceFlow
 
-InvoiceFlow extracts structured invoice data from PDFs and images using Claude and Zod. It returns vendor details, line items, tax, totals and due dates with source evidence for each field.
+InvoiceFlow extracts structured invoice data from PDFs and images using Claude and Zod. It returns vendor details, line items, tax, totals and due dates, with model-generated source evidence for review.
 
 [Live demo](https://invoiceflow-cs.vercel.app)
 
 ## Features
 
 - PDF text extraction and vision-based processing for scans and images.
-- Streaming results, batch uploads and custom extraction fields.
+- Streaming results, batch uploads and custom extraction fields on the one-shot extraction path.
 - Editable results with source highlighting and keyboard-accessible evidence tooltips.
 - JSON and CSV export, including invoice-level and line-item formats.
 - Webhook forwarding with SSRF safeguards.
@@ -59,20 +59,20 @@ sequenceDiagram
     participant Vercel Function
     participant Anthropic API
 
-    Browser->>Vercel Function: POST PDF/image
+    Browser->>Vercel Function: POST /api/extract (one-shot or batch)
     Vercel Function->>Vercel Function: rate-limit by IP
     Vercel Function->>Vercel Function: detect type from MIME + magic bytes
-    Note over Vercel Function: PDF -> pdf-parse -> text<br/>image -> base64-encode bytes
+    Note over Vercel Function: Digital PDF -> pdf-parse -> text<br/>scanned PDF or image -> vision input
     Vercel Function->>Anthropic API: messages.parse(sys+user)
-    Note over Anthropic API: text path: text user message<br/>image path: image content block<br/>system prompt cached either way<br/>Zod schema enforces output
+    Note over Anthropic API: Text, document or image content block<br/>prompt caching requested; effectiveness unmeasured<br/>Zod schema enforced at SDK boundary
     Anthropic API-->>Vercel Function: parsed_output, usage
     Vercel Function->>Vercel Function: deterministic flags + merge
-    Vercel Function->>Vercel Function: cost guard, 3x rolling median?
+    Vercel Function->>Vercel Function: post-call cost anomaly check
     Vercel Function->>Vercel Function: log usage by correlation id
     Vercel Function-->>Browser: JSON + correlation id
 ```
 
-Digital PDFs use pdf-parse for text extraction. Scanned documents and images use Claude vision. Both paths return the same schema. A deterministic validation pass checks extracted fields and merges its findings with model-generated flags.
+Digital PDFs use pdf-parse for text extraction. Scanned documents and images use Claude vision. Both document paths use the same base schema. The diagram shows the one-shot endpoint; the single-file UI uses `/api/extract-stream`, which streams provisional fields and validates the completed JSON with Zod. A deterministic validation pass checks extracted fields and merges its findings with model-generated flags.
 
 ## Technology stack
 
@@ -83,12 +83,12 @@ Digital PDFs use pdf-parse for text extraction. Scanned documents and images use
 | Documents | pdf-parse, pdfjs-dist |
 | Testing | Vitest |
 | Deployment | Vercel Fluid Compute |
-| Cost control | rolling-cost-cap |
+| Cost control | TypeScript in-memory rolling-median and monthly cost checks |
 
 ## Security and reliability
 
 - Nonce-based content security policy and security headers.
-- Webhook URL validation against private network ranges.
+- Webhook URL validation, connection-time DNS checks and disabled redirect following.
 - Typed errors with correlation IDs and retry guidance.
 - Request limits, timeouts, bounded retries and cost controls.
 - Structured logging that excludes document contents at current call sites.
@@ -106,7 +106,7 @@ See [engineering reference](docs/readme-engineering-reference.md) and [architect
 | `/api/webhook` | POST (JSON) | `{webhook_url, invoice, verbose?}` POSTs to your URL |
 | `/robots.txt`, `/sitemap.xml`, `/schema.jsonld` | GET | SEO surfaces |
 
-Every API response carries a `correlation_id` (UUID v4) for log lookups. Errors are typed; the discriminated union lives in `src/lib/errors.ts`.
+The extraction, CSV and webhook handlers use an `X-Correlation-Id` response header (UUID v4) for log lookups; JSON responses also carry a `correlation_id` where applicable. Errors are typed; the discriminated union lives in `src/lib/errors.ts`.
 
 ## Getting Started
 
@@ -125,14 +125,14 @@ The repository reports 179 automated tests. Measured coverage on December 1, 202
 
 | Evaluation metric | Reported result |
 | --- | --- |
-| Invoice pass rate | 150/150 |
-| Field accuracy | 1,350/1,350 |
+| Invoice pass rate | 100.0% (150/150) |
+| Field accuracy | 100.0% (1350/1350) |
 
-The evaluation scores nine fields per invoice against ground-truth fixtures. Each invoice is sampled once, so these results describe the recorded run rather than a guaranteed accuracy rate.
+The committed November 22, 2026 run used `claude-sonnet-4-6` and corpus fingerprint `2d964d0d2d0d`. It scores nine fields against ground truth, not line-item accuracy or source-evidence correctness. The scorer permits unspecified expected values and uses normalization and numeric tolerance. Each invoice is sampled once; these results are not a guaranteed accuracy rate.
 
 A repeated experiment on one ambiguous invoice found that generating reasoning before the extracted value improved correct responses from 4/10 to 10/10 (Fisher p = 0.0108). This result applies to the tested fixture and model.
 
-Run `npm run eval` and `npm run eval:report` to reproduce the evaluation with a live API key. The full evaluation runs separately from per-commit CI.
+Run `npm run eval:generate`, `npm run eval`, and `npm run eval:report` with a live API key to regenerate fixtures and run a new paid evaluation. The full evaluation runs separately from per-commit CI.
 
 See [accuracy results](eval-results/accuracy-table.md) and [failure details](eval-results/failures.md).
 
@@ -143,7 +143,8 @@ AI-assisted development was used. Schema validation, automated tests and fixture
 - No persistent invoice history or resume-on-failure.
 - Rate limits and cost history are per instance, not globally shared.
 - Scanned documents depend on Claude vision and cost more to process.
-- Model pricing is hard-coded; new models require pricing updates.
+- Model pricing uses a built-in map or `MODEL_PRICING_USD` overrides; unpriced models are rejected before calling Claude.
+- Streaming validates the base schema; custom fields are only retained in the one-shot path. Cost anomaly checks occur after API usage is incurred.
 - CSV exports use a generic schema; third-party accounting imports have not been tested.
 - The corpus fingerprint does not guarantee every fixture was executed.
 - Prompt caching effectiveness has not been measured.
@@ -157,7 +158,7 @@ npx vercel          # preview
 npx vercel --prod   # production
 ```
 
-Required env: `ANTHROPIC_API_KEY`. Optional: `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `SITE_URL`, `MONTHLY_BUDGET_USD` (default 25). See `.env.example`. The 25 MB PDF size cap and 3.5 MB image cap are `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
+Required env: `ANTHROPIC_API_KEY`. Optional: `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL`, `MONTHLY_BUDGET_USD` (default 25 per instance). See `.env.example`. The 25 MB PDF size cap and 3.5 MB image cap are `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
 
 ## Related project
 
