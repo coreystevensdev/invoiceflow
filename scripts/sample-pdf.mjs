@@ -1,7 +1,5 @@
 // Generate the synthetic sample invoice that the landing page's
-// "Try with sample invoice" button uploads. Identical content to the
-// invoice rendered by scripts/screenshots.mjs so the docs and the
-// in-app sample stay in lockstep.
+// "Use sample" button uploads.
 //
 // Re-run when the sample copy changes:
 //   node scripts/sample-pdf.mjs

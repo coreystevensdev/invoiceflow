@@ -1,168 +1,101 @@
-<p align="center">
-  <img src="public/screenshots/banner-v2.png" alt="InvoiceFlow" width="100%">
-</p>
-
-<p align="center">
-  <a href="https://invoiceflow-cs.vercel.app"><img src="https://img.shields.io/badge/live--demo-invoiceflow--cs.vercel.app-2563eb?style=flat" alt="Live demo"></a>
-  <a href="https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml"><img src="https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/tests-179-brightgreen.svg" alt="179 tests">
-  <img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="MIT License">
-</p>
-
 # InvoiceFlow
 
-InvoiceFlow extracts structured invoice data from PDFs and images using Claude and Zod. It returns vendor details, line items, tax, totals and due dates, with model-generated source evidence for review.
+[![CI](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml)
+<img src="https://img.shields.io/badge/tests-179-brightgreen" alt="179 tests">
 
-[Live demo](https://invoiceflow-cs.vercel.app)
+Upload an invoice as a PDF or a photo, and InvoiceFlow pulls out the vendor, dates, line items, tax and total, ready for a spreadsheet.
 
-## Features
+**[Try the live demo](https://invoiceflow-cs.vercel.app)**
 
-- PDF text extraction and vision-based processing for scans and images.
-- Streaming results, batch uploads and custom extraction fields on the one-shot extraction path.
-- Editable results with source highlighting and keyboard-accessible evidence tooltips.
-- JSON and CSV export, including invoice-level and line-item formats.
-- Webhook forwarding with SSRF safeguards.
-- In-memory document processing without application file storage.
+Built with TypeScript, Next.js, React, Claude and Zod.
 
-<p align="center">
-  <img src="public/screenshots/landing-v2.png" alt="InvoiceFlow landing page with dropzone for PDF upload" width="100%">
-</p>
+![InvoiceFlow's start page. A box to upload a PDF or image sits above an example of what comes back: invoice number, vendor, bill date, due date, subtotal and total.](public/screenshots/start-page.png)
 
-<p align="center">
-  <img src="public/screenshots/extract-success-v2.png" alt="Side-by-side PDF preview and extracted fields with confidence dots" width="100%">
-</p>
+> [!NOTE]
+> InvoiceFlow doesn't save your invoices. Each file is sent to Anthropic's Claude to be read, so Anthropic's data policy covers that step.
 
-<p align="center">
-  <img src="public/screenshots/extract-highlight-v2.png" alt="Image upload with click-to-highlight: hovering the Vendor field highlights the source region in the invoice image" width="100%">
-</p>
+## Problem
 
-<p align="center">
-  <img src="public/screenshots/batch-extraction-v2.png" alt="Batch upload: three PDFs extracted in parallel with per-file status icons, vendor totals, and bulk CSV download buttons" width="100%">
-</p>
+Bills arrive as PDFs and photos, and someone has to retype them into accounting software. Programs that look for values in fixed spots break when a vendor changes its layout. The hard part is knowing what a number means: a subtotal is not a total, and an order number is not an invoice number.
 
-<table>
-<tr>
-<td width="50%"><img src="public/screenshots/custom-fields-v2.png" alt="Custom fields disclosure with two user-defined fields (Cost Center, PO Reference) and their Claude-facing descriptions"></td>
-<td width="50%"><img src="public/screenshots/extract-json-v2.png" alt="JSON view tab showing the api/extract response shape"></td>
-</tr>
-<tr>
-<td width="50%"><img src="public/screenshots/csv-export-v2.png" alt="CSV export buttons for the summary and line-item row shapes"></td>
-<td width="50%"><img src="public/screenshots/error-state-v2.png" alt="Typed error surface with code, retry guidance, and correlation id"></td>
-</tr>
-</table>
+## Solution
+
+Claude reads the whole invoice, so there is no template to set up for each vendor. InvoiceFlow checks the math and the dates, then exports a CSV file. When you upload a single invoice, you also see Claude's note on where it found each main value, and you can correct it first.
+
+## Evaluation
+
+150 made-up invoices with known answers were read and scored. All but one were plain text in the same layout, so the score says nothing about scans or photos.
+
+| Metric | Result | What it tells you |
+| --- | --- | --- |
+| Invoice pass rate | 100.0% (150/150) | Every invoice had all nine scored values right |
+| Field accuracy | 100.0% (1350/1350) | None wrong out of the 1,300 it could compare. The other 50 had no known answer |
+
+The same invoices passed in all seven full runs from November 22 to December 21, 2026. That shows steady results on easy invoices, not on messy ones. Line items aren't scored, and neither is the route the page uses for a single file.
+
+One invoice prints a subtotal that doesn't match its own line items. Having Claude explain before it answers, not after, took that one from 4 right out of 10 to 10 out of 10. The [scoring rules](docs/readme-engineering-reference.md#extraction-accuracy) and [full results](eval-results/accuracy-table.md) are published.
 
 ## Architecture
 
 ```mermaid
-sequenceDiagram
-    participant Browser
-    participant Vercel Function
-    participant Anthropic API
-
-    Browser->>Vercel Function: POST /api/extract (one-shot or batch)
-    Vercel Function->>Vercel Function: rate-limit by IP
-    Vercel Function->>Vercel Function: detect type from MIME + magic bytes
-    Note over Vercel Function: Digital PDF -> pdf-parse -> text<br/>scanned PDF or image -> vision input
-    Vercel Function->>Anthropic API: messages.parse(sys+user)
-    Note over Anthropic API: Text, document or image content block<br/>prompt caching requested; effectiveness unmeasured<br/>Zod schema enforced at SDK boundary
-    Anthropic API-->>Vercel Function: parsed_output, usage
-    Vercel Function->>Vercel Function: deterministic flags + merge
-    Vercel Function->>Vercel Function: post-call cost anomaly check
-    Vercel Function->>Vercel Function: log usage by correlation id
-    Vercel Function-->>Browser: JSON + correlation id
+---
+config:
+  flowchart:
+    wrappingWidth: 280
+---
+flowchart TB
+    U["PDF or photo"] --> T["Is there text inside the file?"]
+    T -->|yes| X["Send the text"]
+    T -->|"no, it's a scan or photo"| V["Send the file itself"]
+    X --> C["Claude fills in a fixed set of fields"]
+    V --> C
+    C --> K["Check the fields, math and dates"]
+    K --> R["Review, edit and export"]
 ```
 
-Digital PDFs use pdf-parse for text extraction. Scanned documents and images use Claude vision. Both document paths use the same base schema. The diagram shows the one-shot endpoint; the single-file UI uses `/api/extract-stream`, which streams provisional fields and validates the completed JSON with Zod. A deterministic validation pass checks extracted fields and merges its findings with model-generated flags.
+Values appear on the page as Claude finds them, and count as final only after the checks pass.
 
-## Technology stack
+## Tech stack
 
-| Layer | Tools |
-| --- | --- |
-| Application | Next.js 16, TypeScript, React, Tailwind CSS 4 |
-| AI | Anthropic SDK, Claude, Zod 4 |
-| Documents | pdf-parse, pdfjs-dist |
-| Testing | Vitest |
-| Deployment | Vercel Fluid Compute |
-| Cost control | TypeScript in-memory rolling-median and monthly cost checks |
+| Layer | Technology | Why |
+| --- | --- | --- |
+| App | Next.js and React | The page and its upload routes ship together |
+| Reading | Claude | Can tell a subtotal from a total, with no rules to maintain for each vendor |
+| Checking | Zod | One definition describes every field, and an answer that doesn't fit is rejected |
+| PDF text | pdf-parse | Sending a PDF's text costs less than sending the whole file |
+| Spending limit | A cost check in TypeScript | Refuses new files once the month's budget is used. The idea became [rolling-cost-cap](https://github.com/coreystevensdev/rolling-cost-cap) |
+| Hosting | Vercel | No invoice is saved, so there is no server or database to run |
 
-## Security and reliability
-
-- Nonce-based content security policy and security headers.
-- Webhook URL validation, connection-time DNS checks and disabled redirect following.
-- Typed errors with correlation IDs and retry guidance.
-- Request limits, timeouts, bounded retries and cost controls.
-- Structured logging that excludes document contents at current call sites.
-
-See [engineering reference](docs/readme-engineering-reference.md) and [architecture decisions](docs/adr/) for implementation details.
-
-## Routes
-
-| Route | Method | What it does |
-|---|---|---|
-| `/` | GET | Landing + extraction UI |
-| `/api/extract-stream` | POST (multipart) | What the single-file upload on the live page actually calls. Same `pdf` form field, streamed back as SSE so field values appear as they are extracted |
-| `/api/extract` | POST (multipart) | `pdf` form field (PDF or image: JPG, PNG, GIF, WebP) returns an `ExtractResponse` JSON in one response. Used for batch and by any API client |
-| `/api/csv` | POST (JSON) | `{invoices, format: "summary" \| "line_items"}` returns a CSV download |
-| `/api/webhook` | POST (JSON) | `{webhook_url, invoice, verbose?}` POSTs to your URL |
-| `/robots.txt`, `/sitemap.xml`, `/schema.jsonld` | GET | SEO surfaces |
-
-The extraction, CSV and webhook handlers use an `X-Correlation-Id` response header (UUID v4) for log lookups; JSON responses also carry a `correlation_id` where applicable. Errors are typed; the discriminated union lives in `src/lib/errors.ts`.
-
-## Getting Started
+## Getting started
 
 ```bash
-cp .env.example .env.local
-# paste your Anthropic API key into .env.local
+git clone https://github.com/coreystevensdev/invoiceflow.git
+cd invoiceflow
 npm install
-npm run dev
+cp .env.example .env.local   # add your Anthropic API key
+npm run dev                  # then open http://localhost:3000
 ```
 
-Open http://localhost:3000 and drop a PDF.
+## Testing
 
-## Testing and extraction accuracy
+179 tests run with `npm test`. They cover 66% of the lines in the files they load, about 35% of the whole app. CI stops the 66% from dropping. The page has no tests.
 
-The repository reports 179 automated tests. Measured coverage on December 1, 2026 was 66.66% line and 48.68% branch coverage, enforced through a CI ratchet. The upload flow does not yet have end-to-end tests.
-
-| Evaluation metric | Reported result |
-| --- | --- |
-| Invoice pass rate | 100.0% (150/150) |
-| Field accuracy | 100.0% (1350/1350) |
-
-The committed November 22, 2026 run used `claude-sonnet-4-6` and corpus fingerprint `2d964d0d2d0d`. It scores nine fields against ground truth, not line-item accuracy or source-evidence correctness. The scorer permits unspecified expected values and uses normalization and numeric tolerance. Each invoice is sampled once; these results are not a guaranteed accuracy rate.
-
-A repeated experiment on one ambiguous invoice found that generating reasoning before the extracted value improved correct responses from 4/10 to 10/10 (Fisher p = 0.0108). This result applies to the tested fixture and model.
-
-Run `npm run eval:generate`, `npm run eval`, and `npm run eval:report` with a live API key to regenerate fixtures and run a new paid evaluation. The full evaluation runs separately from per-commit CI.
-
-See [accuracy results](eval-results/accuracy-table.md) and [failure details](eval-results/failures.md).
-
-AI-assisted development was used. Schema validation, automated tests and fixture-based evaluation help verify the implementation.
+AI tools helped with development, and the tests and the evaluation check the results.
 
 ## Known limitations
 
-- No persistent invoice history or resume-on-failure.
-- Rate limits and cost history are per instance, not globally shared.
-- Scanned documents depend on Claude vision and cost more to process.
-- Model pricing uses a built-in map or `MODEL_PRICING_USD` overrides; unpriced models are rejected before calling Claude.
-- Streaming validates the base schema; custom fields are only retained in the one-shot path. Cost anomaly checks occur after API usage is incurred.
-- CSV exports use a generic schema; third-party accounting imports have not been tested.
-- The corpus fingerprint does not guarantee every fixture was executed.
-- Prompt caching effectiveness has not been measured.
+- Nothing is saved, so there is no history and a stopped batch can't be resumed.
+- Each server copy keeps its own request limits and budget, so the real totals can run higher.
+- Scans and photos cost more to read than a PDF with text.
+- Custom fields are sent to Claude, but the answers never reach the page or the CSV.
 
-See [full engineering reference](docs/readme-engineering-reference.md#known-limitations) for additional caveats and measurements.
+[The full list](docs/readme-engineering-reference.md#known-limitations) also covers CSV imports and test gaps.
 
-## Deploy
+## Documentation
 
-```bash
-npx vercel          # preview
-npx vercel --prod   # production
-```
-
-Required env: `ANTHROPIC_API_KEY`. Optional: `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL`, `MONTHLY_BUDGET_USD` (default 25 per instance). See `.env.example`. The 25 MB PDF size cap and 3.5 MB image cap are `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
-
-## Related project
-
-[**Tellsight**](https://github.com/coreystevensdev/tellsight) applies the same Claude + privacy-first approach to interpreting business data rather than extracting it. The two compose: InvoiceFlow turns PDF invoices into CSVs; Tellsight reads CSVs and explains what's in them.
+- [Engineering reference](docs/readme-engineering-reference.md): routes, error types, costs, security and scoring
+- [Decision records](docs/adr/): why it works this way, and what was turned down
+- [Tellsight](https://github.com/coreystevensdev/tellsight), a related project that explains what is in a CSV
 
 ## License
 
