@@ -715,7 +715,7 @@ export default function Home() {
             )}
             <p id={dropzoneHintId} className="mt-6 text-xs text-foreground/50">
               {status.kind === "loading"
-                ? `Typically 4-8 seconds. Reading the ${
+                ? `Usually takes a few seconds. Reading the ${
                     /\.(jpe?g|png|gif|webp)$/i.test(status.filename)
                       ? "image"
                       : "PDF"

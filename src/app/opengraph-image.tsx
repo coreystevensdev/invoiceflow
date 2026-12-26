@@ -136,7 +136,7 @@ export default async function Image() {
               lineHeight: 1.3,
             }}
           >
-            About five seconds. No login. No retention.
+            Results in seconds. No login. No retention.
           </div>
         </div>
         <div
