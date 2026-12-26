@@ -30,31 +30,25 @@ export function PrivacySection() {
             >
               src/lib/log.ts
             </a>{" "}
-            allows only this set of fields:{" "}
-            <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
-              correlation_id
-            </code>
-            ,{" "}
+            takes a fixed list of metadata fields, such as{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
               pdf_size_bytes
             </code>
             ,{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
-              pdf_num_pages
-            </code>
-            ,{" "}
-            <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
-              error_code
-            </code>
-            ,{" "}
+              duration_ms
+            </code>{" "}
+            and{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
               cost_usd
             </code>
-            ,{" "}
+            . TypeScript rejects an unlisted field written directly in a log
+            call. The one field meant for free text,{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
-              retry_count
+              note
             </code>
-            . Anything else is a compile-time type error.
+            , holds config warnings, retry reasons and fixed failure labels. No
+            log call writes invoice content.
           </p>
           <p>
             The webhook endpoint in{" "}
@@ -68,7 +62,12 @@ export function PrivacySection() {
               src/app/api/webhook/route.ts
             </a>{" "}
             strips the model&apos;s reasoning strings (which contain extracted
-            text) before forwarding to the user&apos;s URL.
+            text) before forwarding to the user&apos;s URL, unless the request
+            sets{" "}
+            <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
+              verbose: true
+            </code>
+            .
           </p>
           <p>
             No PDF bytes, no extracted fields, no invoice content is written

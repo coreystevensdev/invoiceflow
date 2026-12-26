@@ -13,9 +13,9 @@ Small businesses and bookkeepers (the natural audience) are sensitive to where t
 
 No persistence layer. PDFs and extracted field values process in memory inside a single Vercel Function execution and disappear when the request ends.
 
-The structured logger in `src/lib/log.ts` enforces this with a typed allowlist of metadata keys: `pdf_size_bytes`, `pdf_num_pages`, `correlation_id`, `error_code`, `cost_usd`, `retry_count`. Anything outside that allowlist is a compile-time error. Field values, PDF bytes, and reasoning strings never reach the log stream.
+The structured logger in `src/lib/log.ts` backs this up with a typed allowlist of metadata keys, such as `pdf_size_bytes`, `duration_ms` and `cost_usd`. TypeScript rejects an unlisted key written directly in a log call, but not one that arrives in a variable or a spread, and `note` is free text for config warnings, retry reasons and fixed failure labels. So keeping invoice content out of the logs is partly down to review. No log call writes field values, PDF bytes, or reasoning strings.
 
-The webhook endpoint strips the model's reasoning text (which contains extracted source content) before forwarding to the user-supplied URL.
+The webhook endpoint strips the model's reasoning text (which contains extracted source content) before forwarding to the user-supplied URL, unless the request sets `verbose: true`.
 
 ## Consequences
 

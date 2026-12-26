@@ -2,11 +2,11 @@
  * Structured per-request logger. Binds a correlation ID up front so every
  * line from one request shares the same identifier.
  *
- * Invariant: the keys are enumerated, so a caller cannot invent a field for
- * extracted content (invoice fields, PDF text, webhook body) without editing
- * `StructuredPayload` first. `note` is the one free-form value and it is for
- * operator diagnostics, a bad env var or a retry reason; nothing passes
- * extracted content through it and a review should keep it that way.
+ * Invariant: the keys are enumerated, so TypeScript rejects an unlisted field
+ * written directly in a log call. A variable or a spread gets past that check,
+ * so review still has to keep extracted content (invoice fields, PDF text,
+ * webhook body) out. `note` is the one field meant for free text, and it is for
+ * operator diagnostics: a bad env var, a retry reason, a failure label.
  *
  * Logs go to `console.*`. In Vercel Fluid Compute they are picked up by
  * the log drain; in local dev they render to the terminal. No external
