@@ -33,7 +33,7 @@ Claude reads the whole invoice, so there is no template to set up for each vendo
 
 The same invoices passed in all seven full runs from November 22 to December 21, 2026. That shows steady results on easy invoices, not on messy ones. Line items aren't scored, and neither is the route the page uses for a single file.
 
-One invoice prints a subtotal that doesn't match its own line items. Having Claude explain before it answers, not after, took that one from 4 right out of 10 to 10 out of 10. The [scoring rules](docs/readme-engineering-reference.md#extraction-accuracy) and [full results](eval-results/accuracy-table.md) are published.
+One invoice prints a subtotal that doesn't match its own line items. Having Claude explain itself before it answers took that one from 4 right out of 10 to 10 out of 10. The [scoring rules](docs/readme-engineering-reference.md#extraction-accuracy) and [full results](eval-results/accuracy-table.md) are published.
 
 ## Architecture
 
