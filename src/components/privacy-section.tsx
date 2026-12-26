@@ -30,25 +30,25 @@ export function PrivacySection() {
             >
               src/lib/log.ts
             </a>{" "}
-            accepts a fixed list of metadata fields, such as{" "}
+            takes a fixed list of metadata fields, such as{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
               pdf_size_bytes
             </code>
             ,{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
-              error_code
+              duration_ms
             </code>{" "}
             and{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
               cost_usd
             </code>
-            . A field outside the list is a compile-time type error. The one
-            free-text field,{" "}
+            . TypeScript rejects an unlisted field written directly in a log
+            call. The one field meant for free text,{" "}
             <code className="bg-ink-navy/10 px-1 py-0.5 text-[0.7rem] font-mono">
               note
             </code>
-            , holds config warnings and retry reasons, and nothing puts invoice
-            content in it.
+            , holds config warnings, retry reasons and fixed failure labels. No
+            log call writes invoice content.
           </p>
           <p>
             The webhook endpoint in{" "}
