@@ -280,7 +280,7 @@ npx vercel --prod   # production
 
 AI-assisted development was used. The one-shot schema boundary, final streaming validation, typed error mapping, and webhook SSRF safeguards are implemented in the linked source files. The schema order regression is guarded by [a unit test](../src/lib/claude-schema-order.test.ts); the fixture-specific experiment above is the evidence for the ordering choice.
 
-The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is configured for Mondays at 09:30 UTC and manual dispatch. It checks for an API key, generates fixtures, runs the paid evaluation and uploads results. It opens an issue when three or more executed fixtures fail. This operational threshold is a monitoring heuristic, not a statistical guarantee. Current secret availability and future runs are not guaranteed.
+The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is configured for Mondays at 09:30 UTC and manual dispatch. It checks for an API key, generates fixtures, runs the paid evaluation and uploads the tables along with every answer the model gave, so a new scoring rule can be tried on an old run. It opens an issue when three or more executed fixtures fail. This operational threshold is a monitoring heuristic, not a statistical guarantee. Current secret availability and future runs are not guaranteed.
 
 ## Known limitations
 
