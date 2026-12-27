@@ -1,7 +1,7 @@
 # InvoiceFlow
 
 [![CI](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml)
-<img src="https://img.shields.io/badge/tests-214-brightgreen" alt="214 tests">
+<img src="https://img.shields.io/badge/tests-253-brightgreen" alt="253 tests">
 
 Upload an invoice as a PDF or a photo, and InvoiceFlow pulls out the vendor, dates, line items, tax and total, ready for a spreadsheet.
 
@@ -78,7 +78,7 @@ npm run dev                  # then open http://localhost:3000
 
 ## Testing
 
-214 tests run with `npm test`. They cover 79% of lines in the files they load, about 43% of the whole app. CI stops the 79% from dropping. The page has no tests.
+253 tests run with `npm test`. They cover 84% of lines in the files they load, about 46% of the whole app. CI stops the 84% from dropping. The page has no tests.
 
 AI tools helped with development, and the tests and the evaluation check the results.
 
