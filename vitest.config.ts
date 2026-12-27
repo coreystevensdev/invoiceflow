@@ -8,8 +8,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text-summary"],
-      // Ratchet, not target. Measured 2026-12-26: 75.43% statements, 56.96%
-      // branches, 85.12% functions, 76.51% lines. Set just under those so
+      // Ratchet, not target. Measured 2026-12-26: 75.48% statements, 57.2%
+      // branches, 85.12% functions, 76.53% lines. Set just under those so
       // instrumentation variance stays green and a real drop fails CI.
       //
       // More than half of what's left is in the two extraction routes, whose

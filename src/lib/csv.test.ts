@@ -113,6 +113,30 @@ describe("toLineItemCsv", () => {
   });
 });
 
+describe("cells that start like a formula", () => {
+  it.each(["=1+1", "+1+1", "-1+1", "@SUM(A1)"])("keeps %s as text", (name) => {
+    const csv = toSummaryCsv([
+      makeInvoice({
+        vendor: { name, address: null, confidence: "high", reasoning: "" },
+      }),
+    ]);
+    expect(csv.split("\r\n")[1].split(",")[1]).toBe(`"\t${name}"`);
+  });
+
+  it("leaves negative numbers alone, typed or read as text", () => {
+    const csv = toSummaryCsv([
+      makeInvoice({
+        total: { value: -45.5, confidence: "high", reasoning: "" },
+        custom_fields: {
+          f1: { name: "Credit", value: "-45.50", confidence: "high", reasoning: "" },
+        },
+      }),
+    ]);
+    const row = csv.split("\r\n")[1].split(",");
+    expect([row[8], row.at(-1)]).toEqual(["-45.5", "-45.50"]);
+  });
+});
+
 describe("custom field columns", () => {
   const custom = (name: string, value: string | number | null) => ({
     name,

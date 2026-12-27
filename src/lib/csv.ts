@@ -7,7 +7,10 @@ import type { InvoiceExtraction } from "./claude";
  */
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
-  const s = String(value);
+  let s = String(value);
+  // A spreadsheet runs a cell that starts like this as a formula, and the text
+  // came off somebody else's invoice. The tab keeps it text.
+  if (/^[=+\-@]/.test(s) && Number.isNaN(Number(s))) s = `\t${s}`;
   if (/[",\r\n]/.test(s) || s.trim() !== s) {
     return `"${s.replace(/"/g, '""')}"`;
   }
