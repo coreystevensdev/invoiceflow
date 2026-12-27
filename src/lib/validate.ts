@@ -10,6 +10,11 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** Midnight here. On its own, a bare ISO date would be midnight in UTC. */
+function localDate(text: string): Date {
+  return new Date(text.replace(/^\d{4}-\d{2}-\d{2}$/, "$&T00:00"));
+}
+
 /**
  * Deterministic cross-field validation. Claude produces its own flags in the
  * extraction response; this function runs an independent pass and merges new
@@ -56,8 +61,8 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   }
 
   if (billDate && dueDate) {
-    const bill = new Date(billDate);
-    const due = new Date(dueDate);
+    const bill = localDate(billDate);
+    const due = localDate(dueDate);
     if (!isNaN(bill.getTime()) && !isNaN(due.getTime()) && due < bill) {
       flags.push({
         severity: "error",
@@ -67,7 +72,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   }
 
   if (billDate) {
-    const bill = new Date(billDate);
+    const bill = localDate(billDate);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     if (!isNaN(bill.getTime()) && bill > today) {

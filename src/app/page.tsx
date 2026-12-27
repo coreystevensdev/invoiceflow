@@ -17,6 +17,7 @@ import {
   uploadForm,
   type CustomField,
 } from "@/lib/custom-fields";
+import { deterministicFlags, mergeFlags } from "@/lib/validate";
 import { ErrorState } from "@/components/error-state";
 import { LoomEmbed } from "@/components/loom-embed";
 import { PrivacySection } from "@/components/privacy-section";
@@ -341,6 +342,11 @@ export default function Home() {
           return;
         }
         const data = (await res.json()) as ExtractResponse;
+        // The server is on UTC, so the browser decides what's in the future.
+        data.invoice.flags = mergeFlags(
+          data.invoice.flags,
+          deterministicFlags(data.invoice),
+        );
         updateFile(entry.id, {
           kind: "success",
           id: entry.id,

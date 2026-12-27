@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InvoiceExtraction, ExtractionFlag } from "./claude";
 import {
   confidenceSummary,
@@ -106,6 +106,42 @@ describe("deterministicFlags", () => {
     });
     const flags = deterministicFlags(invoice);
     expect(flags.some((f) => f.message.includes("Vendor"))).toBe(true);
+  });
+});
+
+describe("bill dates on either side of UTC", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const billed = (date: string, flags: ExtractionFlag[] = []) =>
+    makeInvoice({
+      bill_date: { value: date, confidence: "high", reasoning: "" },
+      due_date: { value: null, confidence: "low", reasoning: "" },
+      flags,
+    });
+
+  it.each([
+    ["Asia/Tokyo", "2026-12-27T23:00:00Z", "2026-12-28", "2026-12-29"],
+    ["America/New_York", "2026-12-28T01:00:00Z", "2026-12-27", "2026-12-28"],
+    ["UTC", "2026-12-28T12:00:00Z", "2026-12-28", "2026-12-29"],
+  ])("flags tomorrow but not today in %s", (zone, now, today, tomorrow) => {
+    vi.stubEnv("TZ", zone);
+    vi.setSystemTime(now);
+
+    expect(deterministicFlags(billed(today))).toEqual([]);
+    expect(deterministicFlags(billed(tomorrow))).toHaveLength(1);
+  });
+
+  it("drops the warning of a server that is still on yesterday's date", () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    vi.setSystemTime("2026-12-27T23:00:00Z");
+    const invoice = billed("2026-12-28", [
+      { severity: "warning", message: "Bill date (2026-12-28) is in the future." },
+    ]);
+
+    expect(mergeFlags(invoice.flags, deterministicFlags(invoice))).toEqual([]);
   });
 });
 
