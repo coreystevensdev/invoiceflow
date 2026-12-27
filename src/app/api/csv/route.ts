@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { InvoiceWithCustomFieldsSchema } from "@/lib/claude";
 import { toCsv } from "@/lib/csv";
+import { CUSTOM_FIELD_LIMITS } from "@/lib/custom-fields";
 import { createLogger } from "@/lib/log";
 import { z } from "zod";
 
@@ -13,7 +14,15 @@ const RequestSchema = z.object({
   invoices: z
     .array(InvoiceWithCustomFieldsSchema)
     .min(1)
-    .max(MAX_INVOICES_PER_CSV),
+    .max(MAX_INVOICES_PER_CSV)
+    // Each different field adds a cell to every row, so a small request could
+    // otherwise ask for a huge file.
+    .refine(
+      (invoices) =>
+        new Set(invoices.flatMap((inv) => Object.keys(inv.custom_fields ?? {}))).size <=
+        CUSTOM_FIELD_LIMITS.maxFields,
+      `At most ${CUSTOM_FIELD_LIMITS.maxFields} different custom fields per file.`,
+    ),
 });
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

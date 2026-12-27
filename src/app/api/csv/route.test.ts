@@ -153,4 +153,18 @@ describe("POST /api/csv", () => {
     expect(header.endsWith(",flags,Account number,f2")).toBe(true);
     expect(row.endsWith(",AC-4451,12")).toBe(true);
   });
+
+  it("refuses more than ten different custom fields, since each adds a cell to every row", async () => {
+    const withFields = (...ids: number[]) =>
+      fixture({
+        custom_fields: Object.fromEntries(ids.map((n) => [`f${n}`, baseField(n)])),
+      });
+    const six = withFields(1, 2, 3, 4, 5, 6);
+
+    const ten = await POST(buildRequest({ invoices: [six, withFields(6, 7, 8, 9, 10)] }));
+    const eleven = await POST(buildRequest({ invoices: [six, withFields(7, 8, 9, 10, 11)] }));
+
+    expect(ten.status).toBe(200);
+    expect(eleven.status).toBe(400);
+  });
 });

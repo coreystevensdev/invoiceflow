@@ -14,11 +14,11 @@ sequenceDiagram
     Vercel Function->>Vercel Function: rate-limit by IP
     Vercel Function->>Vercel Function: detect type from MIME + magic bytes
     Note over Vercel Function: Digital PDF -> pdf-parse -> text<br/>scanned PDF or image -> vision input
-    Vercel Function->>Anthropic API: messages.parse(sys+user)
+    Vercel Function->>Anthropic API: messages.create(sys+user)
     Note over Anthropic API: Text, document or image content block<br/>prompt caching requested; effectiveness unmeasured<br/>Zod schema enforced at SDK boundary
-    Anthropic API-->>Vercel Function: parsed_output, usage
-    Vercel Function->>Vercel Function: deterministic flags + merge
+    Anthropic API-->>Vercel Function: JSON text, usage
     Vercel Function->>Vercel Function: post-call cost anomaly check
+    Vercel Function->>Vercel Function: Zod parse, deterministic flags + merge
     Vercel Function->>Vercel Function: log usage by correlation id
     Vercel Function-->>Browser: JSON + correlation id
 ```
@@ -32,7 +32,7 @@ The diagram shows the one-shot endpoint. The single-file UI uses `/api/extract-s
 | `/` | GET | Landing page and extraction UI |
 | `/api/extract-stream` | POST (multipart) | What the single-file upload on the live page calls. Takes a `pdf` form field and streams back SSE, so field values appear as they are extracted |
 | `/api/extract` | POST (multipart) | Takes the same `pdf` form field (PDF, JPG, PNG, GIF or WebP) and returns one `ExtractResponse` JSON. Used for batches and by any API client |
-| `/api/csv` | POST (JSON) | `{invoices, format: "summary" \| "line_items"}` returns a CSV download |
+| `/api/csv` | POST (JSON) | `{invoices, format: "summary" \| "line_items"}` returns a CSV download. Takes 100 invoices and ten different custom fields at most |
 | `/api/webhook` | POST (JSON) | `{webhook_url, invoice, verbose?}` POSTs the invoice to your URL |
 | `/robots.txt`, `/sitemap.xml`, `/schema.jsonld` | GET | Search engine files |
 
@@ -160,9 +160,11 @@ The system prompt is 2,859 characters, roughly 714 tokens, and carries `cache_co
 
 ### Structured output
 
-The one-shot path uses `messages.parse()` with `zodOutputFormat` and a Zod schema (extended at runtime for custom fields). The streaming path uses `messages.stream()`, prompt-based JSON constraints built from the same schema and a partial JSON parser; the final output is validated with `InvoiceExtractionSchema.safeParse`. Intermediate fields are provisional.
+The one-shot path uses `messages.create()` with `zodOutputFormat` and a Zod schema (extended at runtime for custom fields), then parses the reply with that same format. The SDK's `messages.parse()` does both in one call, but it throws on a cut-off reply before the app can read what it cost. The streaming path uses `messages.stream()`, prompt-based JSON constraints built from the same schema and a partial JSON parser; the final output is validated with `InvoiceExtractionSchema.safeParse`. Intermediate fields are provisional.
 
 Both paths then add the custom fields through `withCustomFields`, which reads only the ids that were asked for, so text on an invoice can't add a field of its own. Each answer is checked separately and keeps the name the user typed. Streaming can't hold Claude to a type, so a number field may come back as text ("AC-4451"), and an answer that is missing or malformed shows up empty instead of failing the invoice.
+
+The page holds back a field that isn't finished and says so under it. The server refuses the whole upload over one bad field, so sending it would block the invoice too.
 
 ### Cost and retry safety
 
@@ -173,7 +175,7 @@ Both paths then add the custom fields through `withCustomFields`, which reads on
 The project uses Claude instead of OCR plus rules for these design reasons:
 
 1. An invoice's structure (vendor name vs line item vs grand total) requires understanding what an invoice *is*, not just transcribing characters. A general-purpose model avoids training a project-specific extraction model or maintaining per-layout rules.
-2. `messages.parse(...)` with `zodOutputFormat(InvoiceExtractionSchema)` validates the response against a Zod schema inside the SDK. Malformed output throws at the SDK boundary, so the rest of the codebase can trust the shape.
+2. `zodOutputFormat(InvoiceExtractionSchema)` has the API hold the reply to a Zod schema, and its `parse` throws on anything malformed, so the rest of the codebase can trust the shape.
 3. Each field comes back with its own reasoning string citing the source text. The tooltip displays model-generated evidence for human review; schema validation does not establish factual correctness.
 4. Prompt caching is supported via `cache_control`. The system prompt requests ephemeral caching, but cache hits and savings are not established.
 5. Confidence and cross-field flags come from the same call. No second model, no ensembling.
@@ -214,7 +216,7 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 
 `cost_usd` prices cache writes at 1.25× and cache reads at 0.1× the input rate, the same way Anthropic bills them. Counting only uncached `input_tokens` would subtract the cached prefix from every request, and since that prefix is the same for all of them, dropping it inflates the ratio between two ordinary invoices. The median layer compares ratios, so it would abort real extractions while believing it had caught an anomaly.
 
-Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
+Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Every reply that arrives counts toward the month, including one that was cut off or didn't fit the schema, because Anthropic bills for those too. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
 
 ## Extraction accuracy
 
@@ -289,6 +291,6 @@ The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is config
 - **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
 - **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
 - **CSV uses a generic schema.** The columns use app-specific names (`invoice_number`, `vendor_name`); third-party accounting imports have not been tested and may require mapping. Summary and line-item formats differ by row granularity.
-- **Unit and integration tests cover library and route handlers.** Sixteen Vitest files totalling 197 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (20), `claude-stream.ts` (24), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (20), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 10, `csv` 7, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
-- **Line coverage is 76.53% and branch coverage 57.2%**, measured 2026-12-26 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. More than half of the uncovered lines are in the two extraction routes, whose tests stop before Claude is called. The retry, timeout and budget branches around the Claude calls have no test either. CI enforces thresholds of 76% lines, 56% branches, 75% statements and 85% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 40.48% of lines and 29.37% of branches, because no test loads the page or its components.
+- **Unit and integration tests cover library and route handlers.** Seventeen Vitest files totalling 214 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (21), `claude-stream.ts` (28), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (20), `custom-fields.ts` (9), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 12, `csv` 8, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
+- **Line coverage is 79.72% and branch coverage 60.74%**, measured 2026-12-26 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. More than half of the uncovered lines are in the two extraction routes, whose tests stop before Claude is called. The retry, timeout and budget branches around the Claude calls have no test either. CI enforces thresholds of 79% lines, 60% branches, 78% statements and 87% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 42.61% of lines and 31.44% of branches, because no test loads the page or its components.
 - **The several-files list doesn't show custom fields.** Each row there is a file name, vendor and total. The answers are in the CSV. On the single-file page they appear when the reply finishes, not one by one like the standard fields.
