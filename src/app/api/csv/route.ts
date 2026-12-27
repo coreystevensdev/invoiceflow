@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { InvoiceExtractionSchema } from "@/lib/claude";
+import { InvoiceWithCustomFieldsSchema } from "@/lib/claude";
 import { toCsv } from "@/lib/csv";
 import { createLogger } from "@/lib/log";
 import { z } from "zod";
@@ -11,7 +11,7 @@ const MAX_INVOICES_PER_CSV = 100;
 const RequestSchema = z.object({
   format: z.enum(["summary", "line_items"]).default("summary"),
   invoices: z
-    .array(InvoiceExtractionSchema)
+    .array(InvoiceWithCustomFieldsSchema)
     .min(1)
     .max(MAX_INVOICES_PER_CSV),
 });

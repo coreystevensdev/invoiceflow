@@ -116,14 +116,6 @@ export default function Home() {
     setCustomFields(loadCustomFields());
   }, []);
 
-  // Persist on every change. Bypasses the initial mount (length === 0)
-  // unless the user had something previously saved and is now clearing it.
-  // Tracking that edge case isn't worth the ref-based "is-this-the-first-
-  // run" dance; writing [] on first mount is harmless.
-  useEffect(() => {
-    saveCustomFields(customFields);
-  }, [customFields]);
-
   // Hydrate the webhook URL + remember-flag from localStorage on mount. The
   // hydration is keyed on the remember-flag so users who never opted in
   // never see a stale URL on a fresh device. Same SSR-safe pattern as
@@ -761,7 +753,12 @@ export default function Home() {
             <PreviewCard />
             <CustomFieldsManager
               fields={customFields}
-              onChange={setCustomFields}
+              onChange={(fields) => {
+                // Not from an effect: strict mode runs those twice in
+                // development, and the first pass saved [] over the list.
+                setCustomFields(fields);
+                saveCustomFields(fields);
+              }}
             />
           </div>
         )}

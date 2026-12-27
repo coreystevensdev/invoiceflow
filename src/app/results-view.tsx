@@ -817,11 +817,7 @@ export function ResultsView({
                 ...prev,
                 custom_fields: {
                   ...(prev.custom_fields ?? {}),
-                  [cf.id]: {
-                    value: v,
-                    confidence: prev.custom_fields?.[cf.id]?.confidence ?? ext.confidence,
-                    reasoning: prev.custom_fields?.[cf.id]?.reasoning ?? ext.reasoning,
-                  },
+                  [cf.id]: { ...ext, value: v },
                 },
               })),
           },

@@ -168,6 +168,26 @@ describe("POST /api/webhook outbound delivery", () => {
     expect(sent.invoice.line_items[0]).not.toHaveProperty("reasoning");
   });
 
+  it("sends custom fields with the names the user gave them", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+
+    await POST(
+      buildRequest({
+        webhook_url: "https://example.com/hook",
+        invoice: {
+          ...fixtureInvoice(),
+          custom_fields: { f1: { ...baseField("AC-4451"), name: "Account number" } },
+        },
+      }),
+    );
+
+    const [, init] = fetchSpy.mock.calls[0]!;
+    const sent = JSON.parse(String((init as RequestInit).body));
+    expect(sent.invoice.custom_fields).toEqual({
+      f1: { name: "Account number", value: "AC-4451", confidence: "high" },
+    });
+  });
+
   it("preserves reasoning in the outbound payload when verbose=true", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response("ok", { status: 200, headers: {} }),

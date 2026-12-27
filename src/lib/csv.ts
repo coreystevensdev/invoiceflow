@@ -50,12 +50,29 @@ const LINE_ITEM_HEADERS = [
   "line_amount",
 ];
 
+// Invoices sent together can have been read with different custom fields, so
+// each field gets one column and an invoice without it leaves the cell empty.
+function customColumns(invoices: InvoiceExtraction[]) {
+  const names = new Map<string, string>();
+  for (const inv of invoices) {
+    for (const [id, field] of Object.entries(inv.custom_fields ?? {})) {
+      names.set(id, field.name ?? id);
+    }
+  }
+  return {
+    headers: [...names.values()],
+    valuesOf: (inv: InvoiceExtraction) =>
+      [...names.keys()].map((id) => inv.custom_fields?.[id]?.value),
+  };
+}
+
 /**
  * Format A: one row per invoice. Use when the prospect just wants a list of
  * bills to pay.
  */
 export function toSummaryCsv(invoices: InvoiceExtraction[]): string {
-  const rows = [toRow(SUMMARY_HEADERS)];
+  const custom = customColumns(invoices);
+  const rows = [toRow([...SUMMARY_HEADERS, ...custom.headers])];
   for (const inv of invoices) {
     const memo = inv.line_items
       .map((li) => li.description)
@@ -75,6 +92,7 @@ export function toSummaryCsv(invoices: InvoiceExtraction[]): string {
         inv.currency.value,
         memo,
         flagString(inv),
+        ...custom.valuesOf(inv),
       ]),
     );
   }
@@ -86,7 +104,8 @@ export function toSummaryCsv(invoices: InvoiceExtraction[]): string {
  * prospect wants to categorize individual line items for bookkeeping.
  */
 export function toLineItemCsv(invoices: InvoiceExtraction[]): string {
-  const rows = [toRow(LINE_ITEM_HEADERS)];
+  const custom = customColumns(invoices);
+  const rows = [toRow([...LINE_ITEM_HEADERS, ...custom.headers])];
   for (const inv of invoices) {
     if (inv.line_items.length === 0) {
       rows.push(
@@ -101,6 +120,7 @@ export function toLineItemCsv(invoices: InvoiceExtraction[]): string {
           null,
           null,
           null,
+          ...custom.valuesOf(inv),
         ]),
       );
       continue;
@@ -118,6 +138,7 @@ export function toLineItemCsv(invoices: InvoiceExtraction[]): string {
           li.quantity,
           li.unit_price,
           li.amount,
+          ...custom.valuesOf(inv),
         ]),
       );
     }

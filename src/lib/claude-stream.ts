@@ -16,8 +16,11 @@ import {
   EXTRACTION_MAX_TOKENS,
   EXTRACTION_TIMEOUT_MS,
   EXTRACTION_MAX_RETRIES,
-  getExtractionModel,
+  buildExtractionSchema,
   buildUserContent,
+  getExtractionModel,
+  isCreditExhausted,
+  withCustomFields,
   type ExtractionInput,
   type UsageSummary,
 } from "./claude";
@@ -30,13 +33,15 @@ import {
 } from "./cost";
 import type { Logger } from "./log";
 
-// Derived from InvoiceExtractionSchema via z.toJSONSchema (zod v4 built-in,
-// no separate schema-to-JSON-Schema dependency needed) so the streaming
-// path can't drift from the Zod schema that drives the non-streaming path's
-// zodOutputFormat. The streaming path can't consume the Zod schema directly
-// since output_config/zodOutputFormat has no SSE equivalent.
-export const STREAMING_SCHEMA_CONSTRAINT = `EXACT OUTPUT FORMAT - no variations allowed. Respond with JSON matching this JSON Schema exactly:
-${JSON.stringify(z.toJSONSchema(InvoiceExtractionSchema), null, 2)}`;
+// Derived via z.toJSONSchema (zod v4 built-in, no separate
+// schema-to-JSON-Schema dependency needed) from the same Zod schema that drives
+// the non-streaming path's zodOutputFormat, so the two can't drift. The
+// streaming path can't consume the Zod schema directly since
+// output_config/zodOutputFormat has no SSE equivalent.
+export function streamingSchemaConstraint(customFields: CustomField[]): string {
+  return `EXACT OUTPUT FORMAT - no variations allowed. Respond with JSON matching this JSON Schema exactly:
+${JSON.stringify(z.toJSONSchema(buildExtractionSchema(customFields)), null, 2)}`;
+}
 
 // Top-level keys the InvoiceExtractionSchema expects, in the order Claude
 // typically generates them. Used by the partial-JSON parser to know which
@@ -299,7 +304,7 @@ export async function* extractInvoiceStream(
             },
             {
               type: "text",
-              text: STREAMING_SCHEMA_CONSTRAINT,
+              text: streamingSchemaConstraint(customFields),
             },
           ],
           messages: [
@@ -389,7 +394,7 @@ export async function* extractInvoiceStream(
 
       yield {
         type: "complete",
-        invoice: validated.data,
+        invoice: withCustomFields(validated.data, rawParsed, customFields),
         usage,
         duration_ms: Date.now() - start,
         model,
@@ -433,5 +438,11 @@ export async function* extractInvoiceStream(
 
   const message =
     lastError instanceof Error ? lastError.message : "Unknown extraction failure.";
-  yield { type: "error", code: "model-API-failure", message };
+  yield {
+    type: "error",
+    code: isCreditExhausted(lastError)
+      ? "model-credits-exhausted"
+      : "model-API-failure",
+    message,
+  };
 }

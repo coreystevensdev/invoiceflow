@@ -1,7 +1,7 @@
 # InvoiceFlow
 
 [![CI](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml)
-<img src="https://img.shields.io/badge/tests-179-brightgreen" alt="179 tests">
+<img src="https://img.shields.io/badge/tests-192-brightgreen" alt="192 tests">
 
 Upload an invoice as a PDF or a photo, and InvoiceFlow pulls out the vendor, dates, line items, tax and total, ready for a spreadsheet.
 
@@ -20,7 +20,7 @@ Bills arrive as PDFs and photos, and someone has to retype them into accounting 
 
 ## Solution
 
-Claude reads the whole invoice, so there is no template to set up for each vendor. InvoiceFlow checks the math and the dates, then exports a CSV file. When you upload a single invoice, you also see Claude's note on where it found each main value, and you can correct it first.
+Claude reads the whole invoice, so there is no template to set up for each vendor. InvoiceFlow checks the math and the dates, then exports a CSV file. You can add your own fields, such as an account number. With a single invoice, you also see Claude's note on where it found each main value, and you can correct it first.
 
 ## Evaluation
 
@@ -29,11 +29,11 @@ Claude reads the whole invoice, so there is no template to set up for each vendo
 | Metric | Result | What it tells you |
 | --- | --- | --- |
 | Invoice pass rate | 100.0% (150/150) | Every invoice had all nine scored values right |
-| Field accuracy | 100.0% (1350/1350) | None wrong out of the 1,300 it could compare. The other 50 had no known answer |
+| Field accuracy | 100.0% (1350/1350) | None wrong out of the 1,300 it checked. The other 50 aren't printed on the invoices |
 
-The same invoices passed in all seven full runs from November 22 to December 21, 2026. That shows steady results on easy invoices, not on messy ones. Line items aren't scored, and neither is the route the page uses for a single file.
+The same invoices passed all seven full runs from November 22 to December 21, 2026. That shows steady results on easy invoices, not messy ones. Line items aren't scored, and neither is the route the page uses for a single file.
 
-One invoice prints a subtotal that doesn't match its own line items. Having Claude explain itself before it answers took that one from 4 right out of 10 to 10 out of 10. The [scoring rules](docs/readme-engineering-reference.md#extraction-accuracy) and [full results](eval-results/accuracy-table.md) are published.
+One invoice prints a subtotal that doesn't match its own line items. Having Claude explain itself before answering took that one from 4 right out of 10 to all 10. The [scoring rules](docs/readme-engineering-reference.md#extraction-accuracy) and [full results](eval-results/accuracy-table.md) are published.
 
 ## Architecture
 
@@ -78,16 +78,16 @@ npm run dev                  # then open http://localhost:3000
 
 ## Testing
 
-179 tests run with `npm test`. They cover 66% of the lines in the files they load, about 35% of the whole app. CI stops the 66% from dropping. The page has no tests.
+192 tests run with `npm test`. They cover 76% of lines in the files they load, about 40% of the whole app. CI stops the 76% from dropping. The page has no tests.
 
 AI tools helped with development, and the tests and the evaluation check the results.
 
 ## Known limitations
 
 - Nothing is saved, so there is no history and a stopped batch can't be resumed.
-- Each server copy keeps its own request limits and budget, so the real totals can run higher.
+- Each server copy keeps its own request limits and budget, so real totals can run higher.
 - Scans and photos cost more to read than a PDF with text.
-- Custom fields are sent to Claude, but the answers never reach the page or the CSV.
+- With several files at once, your own fields are in the CSV but not on the page.
 
 [The full list](docs/readme-engineering-reference.md#known-limitations) also covers CSV imports and test gaps.
 

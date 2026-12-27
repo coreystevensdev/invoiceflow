@@ -8,10 +8,11 @@ import { z } from "zod";
  * appends the descriptions to the user message so Claude knows what to look
  * for.
  *
- * The `id` (UUID) is the JSON key for the value in the response; the `name`
- * is purely for client-side display. Using id-as-key keeps user-supplied
- * names out of the JSON-key surface, which avoids prompt-injection vectors
- * around weird characters or unicode in field names.
+ * The `id` (UUID) is the JSON key for the value in the response. The server
+ * copies the `name` in beside the value, for the CSV header and the webhook.
+ * Using id-as-key keeps user-supplied names out of the JSON-key surface, which
+ * avoids prompt-injection vectors around weird characters or unicode in field
+ * names.
  */
 
 export type CustomFieldType = "string" | "number" | "date";
