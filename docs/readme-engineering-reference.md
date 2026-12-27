@@ -1,6 +1,42 @@
 # Engineering reference
 
-Implementation details, evaluation methodology and limitations. See the [project README](../README.md) for setup, routes and the demo.
+Implementation details, evaluation methodology and limitations. See the [project README](../README.md) for an overview, setup and the demo.
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant Vercel Function
+    participant Anthropic API
+
+    Browser->>Vercel Function: POST /api/extract (one-shot or batch)
+    Vercel Function->>Vercel Function: rate-limit by IP
+    Vercel Function->>Vercel Function: detect type from MIME + magic bytes
+    Note over Vercel Function: Digital PDF -> pdf-parse -> text<br/>scanned PDF or image -> vision input
+    Vercel Function->>Anthropic API: messages.parse(sys+user)
+    Note over Anthropic API: Text, document or image content block<br/>prompt caching requested; effectiveness unmeasured<br/>Zod schema enforced at SDK boundary
+    Anthropic API-->>Vercel Function: parsed_output, usage
+    Vercel Function->>Vercel Function: deterministic flags + merge
+    Vercel Function->>Vercel Function: post-call cost anomaly check
+    Vercel Function->>Vercel Function: log usage by correlation id
+    Vercel Function-->>Browser: JSON + correlation id
+```
+
+The diagram shows the one-shot endpoint. The single-file UI uses `/api/extract-stream`, which streams provisional fields and validates the completed JSON with Zod. Both use the same base schema. A deterministic validation pass checks the extracted fields and merges its findings with the model's own flags.
+
+## Routes
+
+| Route | Method | What it does |
+|---|---|---|
+| `/` | GET | Landing page and extraction UI |
+| `/api/extract-stream` | POST (multipart) | What the single-file upload on the live page calls. Takes a `pdf` form field and streams back SSE, so field values appear as they are extracted |
+| `/api/extract` | POST (multipart) | Takes the same `pdf` form field (PDF, JPG, PNG, GIF or WebP) and returns one `ExtractResponse` JSON. Used for batches and by any API client |
+| `/api/csv` | POST (JSON) | `{invoices, format: "summary" \| "line_items"}` returns a CSV download |
+| `/api/webhook` | POST (JSON) | `{webhook_url, invoice, verbose?}` POSTs the invoice to your URL |
+| `/robots.txt`, `/sitemap.xml`, `/schema.jsonld` | GET | Search engine files |
+
+The extraction, CSV and webhook handlers set an `X-Correlation-Id` response header (UUID v4) for log lookups, and JSON responses carry a `correlation_id` where it applies. Errors are typed; the discriminated union lives in `src/lib/errors.ts`.
 
 ## File layout
 
@@ -63,11 +99,10 @@ scripts/
 │   ├── corpus-fingerprint.ts         Hashes the corpus so a run names what it scored
 │   └── fixtures/                     150 fixtures, expected.json + meta.json each
 ├── git-hooks/pre-push                Runs lint and tests before a push
-├── banner.mjs                        Generates the README's social banner
 ├── copy-pdf-worker.mjs               postinstall: vendors the pdf.js worker
 ├── sample-pdf.mjs                    Builds the sample invoice the app offers
 ├── scanned-fixture.mjs               Renders a fixture as a scan for the OCR path
-├── screenshots.mjs                   Captures the README screenshots
+├── screenshots.mjs                   Retakes the README's picture
 └── test-ocr-fallback.mjs             Exercises the OCR path against a scan
 ```
 
@@ -106,6 +141,10 @@ Ten error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `m
 ### Strict nonce-based CSP
 
 `src/proxy.ts` generates a per-request nonce, sets the CSP header, and ships HSTS, Referrer-Policy, X-Content-Type-Options, and Permissions-Policy alongside it. Production scripts use nonce-based CSP without `'unsafe-inline'`; development styles allow it. JSON-LD structured data is served at a dedicated `/schema.jsonld` route rather than as an inline `<script>`, because the strict CSP would block it.
+
+### Webhook safety
+
+`src/lib/ssrf-guard.ts` accepts only `http` and `https` URLs and refuses any host that resolves to a private or reserved address. The same check runs again when the connection opens, so a DNS answer that changes in between is caught. The webhook route doesn't follow redirects.
 
 ### Accessibility features (WCAG 2.1 AA target)
 
@@ -183,17 +222,21 @@ writes the result to [`eval-results/accuracy-table.md`](../eval-results/accuracy
 the per-failure detail to [`eval-results/failures.md`](../eval-results/failures.md). Both files
 are generated, never hand-edited. The [scorer](../scripts/eval/score.ts) uses normalized string and date comparisons, a numeric tolerance of 0.01 and treats unspecified expected values as matches. Line items, source-evidence accuracy and confidence calibration are outside the nine-field score.
 
+149 of the 150 fixtures reach Claude as the text in `invoice.txt`, all in one layout; only `001-sample` goes through `pdf-parse`. No scan or photo is scored, and neither is the streaming route the page uses for a single file. 50 of the 1,350 expected values are blank (43 PO numbers and 7 due dates), and the scorer passes any answer there, so 1,300 comparisons carry the result.
+
 | Metric | Value |
 |---|---|
 | Invoice pass rate | 100.0% (150/150) |
 | Field accuracy | 100.0% (1350/1350) |
 
-One sample per invoice, and `temperature` is not pinned (the API refuses it
-alongside structured output), so a clean sweep is weaker evidence than it looks:
-if each invoice independently passed 99% of the time, a 150/150 run would still
-happen about 22% of the time. Read it as "no fixture failed on this run" rather
-than as a per-invoice success rate. `scripts/eval/probe-fixture.ts` samples a
-single fixture repeatedly when a specific one needs a real rate.
+Each run takes one sample per invoice, and `temperature` is not pinned (the API refuses it
+alongside structured output), so one clean sweep is weaker evidence than it looks: if each
+invoice independently passed 99% of the time, a 150/150 run would still happen about 22% of
+the time. Seven full runs between November 22 and December 21, 2026 all scored 150/150, and
+that extractor would manage seven in a row about 3 times in 100,000. The repeat settles how
+steady the result is on these fixtures and says nothing about other layouts.
+`scripts/eval/probe-fixture.ts` samples a single fixture repeatedly when a specific one needs
+a real rate.
 
 All nine scored fields pass on every fixture, and two separate changes got it there. Only one
 of them is an extraction improvement, so they are worth keeping apart. 35 fixtures had a printed
@@ -220,6 +263,15 @@ The corpus costs about $1.40 to run, roughly a cent an invoice.
 
 The paid live-model evaluation is separate from per-commit CI. Generate synthetic fixture PDFs with `npm run eval:generate` before running it.
 
+## Configuration and deploy
+
+```bash
+npx vercel          # preview
+npx vercel --prod   # production
+```
+
+`ANTHROPIC_API_KEY` is required. `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL` and `MONTHLY_BUDGET_USD` (default 25 per instance) are optional, and `.env.example` describes each one. PDFs are capped at 25 MB and images at 3.5 MB, set by `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
+
 ## Verification and ongoing evaluation
 
 AI-assisted development was used. The one-shot schema boundary, final streaming validation, typed error mapping, and webhook SSRF safeguards are implemented in the linked source files. The schema order regression is guarded by [a unit test](../src/lib/claude-schema-order.test.ts); the fixture-specific experiment above is the evidence for the ordering choice.
@@ -230,11 +282,11 @@ The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is config
 
 - **No application persistence.** Workflows needing invoice history or resume-on-failure require additional storage.
 - **In-memory rate limiter and cost history.** Per Fluid Compute instance, not globally shared. The 20/hr extract cap is effectively 20/hr × instance count under horizontal scale. Migration target is Redis or Vercel KV.
-- **Scanned-PDF support routes through Claude vision, not local OCR.** When `pdf-parse` returns no text layer, the raw PDF is sent to Claude as a `document` content block. This keeps the pipeline single-vendor (no Tesseract/Textract dependency) and gets you ~5-10x the cost of a digital extraction. Handwriting accuracy depends on Claude vision's quality; some scrawled receipts will still come back with low confidence flags.
+- **Scanned-PDF support routes through Claude vision, not local OCR.** When `pdf-parse` returns no text layer, the raw PDF is sent to Claude as a `document` content block. This keeps the pipeline single-vendor (no Tesseract/Textract dependency) and costs more than a digital extraction: about $0.02 a scan by the estimate in `scripts/test-ocr-fallback.mjs`, against roughly a cent for a text invoice in the evaluation. Handwriting accuracy depends on Claude vision's quality; some scrawled receipts will still come back with low confidence flags.
 - **Model pricing requires configuration.** The built-in map in `src/lib/cost.ts` can be extended or overridden with `MODEL_PRICING_USD`. Both extraction routes reject unpriced models before calling Claude; malformed overrides fall back to the built-in map and log a diagnostic.
 - **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
 - **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
 - **CSV uses a generic schema.** The columns use app-specific names (`invoice_number`, `vendor_name`); third-party accounting imports have not been tested and may require mapping. Summary and line-item formats differ by row granularity.
 - **Unit and integration tests cover library and route handlers.** Sixteen Vitest files totalling 179 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (20), `claude-stream.ts` (17), `ssrf-guard.ts` (13), the eval scorer (15), `csv.ts` (12), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 9, `csv` 6, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
-- **Line coverage is 66.66% and branch coverage 48.68%**, measured 2026-12-01 and now enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. The gap is concentrated exactly where the SDK is mocked: `claude.ts` sits at 19.8% and `claude-stream.ts` at 53.8%, so request building and streaming get far less exercise than the pure logic around them. CI enforces thresholds of 66% lines, 48% branches, 65% statements and 78% functions.
-- **Streaming and custom fields.** The single-file UI uses streaming, whose completed result is validated against the base schema. The one-shot endpoint uses the extended custom-field schema. No application code was changed to address this difference.
+- **Line coverage is 66.66% and branch coverage 48.68%**, measured 2026-12-01 and now enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. The gap is concentrated exactly where the SDK is mocked: `claude.ts` sits at 19.8% and `claude-stream.ts` at 53.8%, so request building and streaming get far less exercise than the pure logic around them. CI enforces thresholds of 66% lines, 48% branches, 65% statements and 78% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 34.57% of lines and 24.45% of branches (measured 2026-12-26), because no test loads the page or its components.
+- **Custom fields never reach the page or the CSV.** The definitions are sent to Claude on both routes. The single-file page uses streaming, and its final check is against the base schema, which strips them. The one-shot endpoint keeps them in its response, but the several-files list doesn't show them and the CSV has no column for them.
