@@ -365,6 +365,19 @@ export async function* extractInvoiceStream(
         recordCost(cost_usd);
       }
 
+      if (finalMessage.stop_reason === "max_tokens") {
+        logger?.warn({
+          category: "invoice-too-long",
+          output_length: accumulated.length,
+        });
+        yield {
+          type: "error",
+          code: "invoice-too-long",
+          message: `The reply was cut off at ${EXTRACTION_MAX_TOKENS} tokens.`,
+        };
+        return;
+      }
+
       // Stream complete: validate the accumulated JSON with Zod.
       const rawParsed = extractJsonObject(accumulated);
       if (rawParsed === null) {

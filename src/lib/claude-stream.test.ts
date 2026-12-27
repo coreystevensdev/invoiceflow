@@ -178,7 +178,7 @@ function streamed(body: unknown): Response {
   return streamedText(JSON.stringify(body));
 }
 
-function streamedText(text: string): Response {
+function streamedText(text: string, stopReason = "end_turn"): Response {
   const events = [
     {
       type: "message_start",
@@ -202,7 +202,7 @@ function streamedText(text: string): Response {
     { type: "content_block_stop", index: 0 },
     {
       type: "message_delta",
-      delta: { stop_reason: "end_turn", stop_sequence: null },
+      delta: { stop_reason: stopReason, stop_sequence: null },
       usage: { output_tokens: 20 },
     },
     { type: "message_stop" },
@@ -313,10 +313,22 @@ describe("extractInvoiceStream", () => {
     expect(last).toMatchObject({ type: "error", code: "model-API-failure" });
     expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
   });
+
+  it("says the invoice is too long when the reply runs into the token limit", async () => {
+    const { last } = await run(
+      streamedText(JSON.stringify(reply).slice(0, 200), "max_tokens"),
+    );
+
+    expect(last).toMatchObject({ type: "error", code: "invoice-too-long" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
 });
 
 describe("extractInvoice", () => {
-  function replyWith(content: { type: "text"; text: string }[]) {
+  function replyWith(
+    content: { type: "text"; text: string }[],
+    stopReason = "end_turn",
+  ) {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(async () =>
@@ -326,7 +338,7 @@ describe("extractInvoice", () => {
           role: "assistant",
           model: "claude-sonnet-4-6",
           content,
-          stop_reason: "end_turn",
+          stop_reason: stopReason,
           stop_sequence: null,
           usage: { input_tokens: 10, output_tokens: 20 },
         }),
@@ -361,6 +373,15 @@ describe("extractInvoice", () => {
     await expect(
       extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
     ).rejects.toMatchObject({ code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
+
+  it("says the invoice is too long when the reply runs into the token limit", async () => {
+    replyWith([{ type: "text", text: JSON.stringify(reply).slice(0, 200) }], "max_tokens");
+
+    await expect(
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
+    ).rejects.toMatchObject({ code: "invoice-too-long" });
     expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
   });
 });

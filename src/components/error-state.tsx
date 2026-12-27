@@ -17,6 +17,7 @@ const ICON_BY_CODE: Record<ExtractionErrorCode, string> = {
   "oversized-PDF": "✕",
   "non-PDF": "✕",
   "not-an-invoice": "⚠",
+  "invoice-too-long": "✕",
   "model-API-failure": "⚠",
   "model-credits-exhausted": "⚠",
   "rate-limited": "⏱",
@@ -27,9 +28,10 @@ const ICON_BY_CODE: Record<ExtractionErrorCode, string> = {
 };
 
 // Transient codes where retrying the same file is meaningful. Permanent codes
-// (corrupt-PDF, non-PDF, not-an-invoice, oversized-PDF, cost-budget-exceeded,
-// monthly-budget-exhausted, model-credits-exhausted) need a different file or
-// operator action; offering retry would just produce the same error again.
+// (corrupt-PDF, non-PDF, not-an-invoice, invoice-too-long, oversized-PDF,
+// cost-budget-exceeded, monthly-budget-exhausted, model-credits-exhausted) need
+// a different file or operator action; offering retry would just produce the
+// same error again.
 // model-credits-exhausted is the close call. By the same-bytes rule below it
 // belongs here, exactly like pdf-reader-unavailable, because the file was never
 // the problem. It is excluded on the wait: a cold reader comes back in seconds,

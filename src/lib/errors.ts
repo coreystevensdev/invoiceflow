@@ -16,6 +16,7 @@ export type ExtractionErrorCode =
   | "oversized-PDF"
   | "non-PDF"
   | "not-an-invoice"
+  | "invoice-too-long"
   | "model-API-failure"
   | "model-credits-exhausted"
   | "rate-limited"
@@ -67,6 +68,13 @@ export const ERROR_DESCRIPTIONS: Record<ExtractionErrorCode, ErrorDescription> =
       nextStep:
         "Confirm the file is an invoice and try again. If it's a poor scan, re-scan at higher resolution.",
     },
+    "invoice-too-long": {
+      title: "This invoice is too long",
+      message:
+        "The model's answer is capped at 4,096 tokens and this invoice needed more. A long list of line items is the usual reason. Nothing is wrong with your file.",
+      nextStep:
+        "Split it into shorter files with fewer line items in each, then upload those.",
+    },
     "model-API-failure": {
       title: "The extraction model is unavailable",
       message:
@@ -116,6 +124,7 @@ export const STATUS_BY_CODE: Record<ExtractionErrorCode, number> = {
   "oversized-PDF": 413,
   "non-PDF": 415,
   "not-an-invoice": 422,
+  "invoice-too-long": 422,
   "model-API-failure": 502,
   // 503 like pdf-reader-unavailable, and not 502: the model is reachable and
   // working, this end of it has no money.

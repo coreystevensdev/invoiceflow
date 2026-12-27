@@ -5,6 +5,7 @@ import {
   STATUS_BY_CODE,
   toErrorResponse,
 } from "./errors";
+import { EXTRACTION_MAX_TOKENS } from "./claude";
 
 describe("describeError", () => {
   it("returns a description for every code in STATUS_BY_CODE", () => {
@@ -16,6 +17,12 @@ describe("describeError", () => {
       expect(desc.message).toBeTruthy();
       expect(desc.nextStep).toBeTruthy();
     }
+  });
+
+  it("names the token limit the extraction really uses", () => {
+    expect(describeError("invoice-too-long").message).toContain(
+      EXTRACTION_MAX_TOKENS.toLocaleString("en-US"),
+    );
   });
 });
 

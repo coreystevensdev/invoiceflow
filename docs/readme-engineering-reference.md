@@ -59,7 +59,7 @@ src/
 │   ├── api/webhook/route.ts          Invoice JSON to POST at a user URL
 │   └── schema.jsonld/route.ts        SoftwareApplication structured data
 ├── components/
-│   ├── error-state.tsx               ErrorState for all 11 error categories
+│   ├── error-state.tsx               ErrorState for all 12 error categories
 │   ├── pdf-preview.tsx               Canvas-rendered PDF + bbox highlight overlay
 │   ├── pdfjs-dist-webpack.d.ts       Types for the legacy canvas build
 │   ├── extraction-status.tsx         Per-field progress during streaming
@@ -136,7 +136,7 @@ No application database, authentication or stored invoice history. This describe
 
 ### Typed error taxonomy
 
-Eleven error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
+Twelve error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `invoice-too-long`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
 
 ### Strict nonce-based CSP
 
@@ -207,7 +207,7 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 
 | Guard | Value | Role |
 |---|---|---|
-| `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request |
+| `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request. A reply that reaches it is cut off and fails as `invoice-too-long` |
 | `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice, then surface `model-API-failure`. The wait is Anthropic's `retry-after` if it sent one, otherwise exponential backoff. The SDK's own retries are off, because they multiplied these |
 | `EXTRACTION_TIMEOUT_MS` | 90,000 | `AbortSignal.timeout`; slow calls fail as `extraction-timeout` |
 | `ABSOLUTE_CEILING_USD` | $1.00 | After the API call, results above this cost are rejected as `cost-budget-exceeded`, even before history is available. |

@@ -413,6 +413,13 @@ export async function extractInvoice(
         recordCost(cost_usd);
       }
 
+      if (response.stop_reason === "max_tokens") {
+        throw new ExtractionError(
+          "invoice-too-long",
+          `The reply was cut off at ${EXTRACTION_MAX_TOKENS} tokens.`,
+        );
+      }
+
       const text = response.content.find((block) => block.type === "text");
       if (!text) {
         throw new ExtractionError(
