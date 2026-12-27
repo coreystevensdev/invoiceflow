@@ -244,13 +244,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     try {
       parsedRaw = JSON.parse(customFieldsRaw);
     } catch {
-      return respond("non-PDF", {
+      return respond("invalid-custom-fields", {
         message: "Malformed custom_fields field; expected JSON array.",
       });
     }
     const parseResult = CustomFieldsArraySchema.safeParse(parsedRaw);
     if (!parseResult.success) {
-      return respond("non-PDF", {
+      return respond("invalid-custom-fields", {
         message: "Invalid custom_fields shape.",
         detected: { issues: parseResult.error.format() },
       });

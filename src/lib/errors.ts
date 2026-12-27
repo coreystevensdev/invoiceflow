@@ -11,10 +11,13 @@
  * compiler enforces exhaustiveness through the `Record<...>` types.
  */
 
+import { CUSTOM_FIELD_LIMITS } from "./custom-fields";
+
 export type ExtractionErrorCode =
   | "corrupt-PDF"
   | "oversized-PDF"
   | "non-PDF"
+  | "invalid-custom-fields"
   | "not-an-invoice"
   | "invoice-too-long"
   | "model-API-failure"
@@ -60,6 +63,11 @@ export const ERROR_DESCRIPTIONS: Record<ExtractionErrorCode, ErrorDescription> =
         "We accept PDF invoices and image-format invoices (JPG, PNG, GIF, WebP). Office documents (.docx, .xlsx) and other formats aren't supported.",
       nextStep:
         "Export the invoice as a PDF, take a photo of it, or save it as an image, then drop it here.",
+    },
+    "invalid-custom-fields": {
+      title: "We couldn't use your custom fields",
+      message: `Your file is fine, but one of the extra fields isn't allowed. The limit is ${CUSTOM_FIELD_LIMITS.maxFields} fields, each with a name of up to ${CUSTOM_FIELD_LIMITS.nameMax} characters and a description of ${CUSTOM_FIELD_LIMITS.descriptionMin} to ${CUSTOM_FIELD_LIMITS.descriptionMax}.`,
+      nextStep: "Fix or remove the field, then upload the file again.",
     },
     "not-an-invoice": {
       title: "This doesn't look like an invoice",
@@ -123,6 +131,7 @@ export const STATUS_BY_CODE: Record<ExtractionErrorCode, number> = {
   "corrupt-PDF": 422,
   "oversized-PDF": 413,
   "non-PDF": 415,
+  "invalid-custom-fields": 400,
   "not-an-invoice": 422,
   "invoice-too-long": 422,
   "model-API-failure": 502,

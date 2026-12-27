@@ -59,7 +59,7 @@ src/
 │   ├── api/webhook/route.ts          Invoice JSON to POST at a user URL
 │   └── schema.jsonld/route.ts        SoftwareApplication structured data
 ├── components/
-│   ├── error-state.tsx               ErrorState for all 12 error categories
+│   ├── error-state.tsx               ErrorState for all 13 error categories
 │   ├── pdf-preview.tsx               Canvas-rendered PDF + bbox highlight overlay
 │   ├── pdfjs-dist-webpack.d.ts       Types for the legacy canvas build
 │   ├── extraction-status.tsx         Per-field progress during streaming
@@ -136,7 +136,7 @@ No application database, authentication or stored invoice history. This describe
 
 ### Typed error taxonomy
 
-Twelve error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `invoice-too-long`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
+Thirteen error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `invalid-custom-fields`, `not-an-invoice`, `invoice-too-long`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
 
 ### Strict nonce-based CSP
 
