@@ -35,9 +35,9 @@ import type { Logger } from "./log";
 
 // Derived via z.toJSONSchema (zod v4 built-in, no separate
 // schema-to-JSON-Schema dependency needed) from the same Zod schema that drives
-// the non-streaming path's zodOutputFormat, so the two can't drift. The
-// streaming path can't consume the Zod schema directly since
-// output_config/zodOutputFormat has no SSE equivalent.
+// the non-streaming path's zodOutputFormat, so the two can't drift. The API
+// can enforce a format on a stream too, through output_config. This path asks
+// for it in the prompt instead.
 export function streamingSchemaConstraint(customFields: CustomField[]): string {
   return `EXACT OUTPUT FORMAT - no variations allowed. Respond with JSON matching this JSON Schema exactly:
 ${JSON.stringify(z.toJSONSchema(buildExtractionSchema(customFields)), null, 2)}`;
@@ -50,7 +50,7 @@ ${JSON.stringify(z.toJSONSchema(buildExtractionSchema(customFields)), null, 2)}`
  * Pull the JSON object out of a model response that may not be bare JSON.
  *
  * extractInvoice() does not need this: its output_config has the API enforce
- * the shape. Streaming has no equivalent, so this path asks for
+ * the shape. This path doesn't send one, so it asks for
  * JSON in the prompt and takes what arrives, and a prompt is a request rather
  * than a guarantee. A fenced or prose-wrapped reply still streams every field,
  * because PartialJsonFieldParser scans for keys instead of parsing the document,

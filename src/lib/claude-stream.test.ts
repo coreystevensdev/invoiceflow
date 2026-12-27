@@ -89,7 +89,7 @@ describe("streamingSchemaConstraint", () => {
   });
 });
 
-// The streaming path cannot use output_config/zodOutputFormat, so unlike
+// The streaming path doesn't send output_config, so unlike
 // extractInvoice() nothing at the API level guarantees the response is bare JSON.
 // It asks for JSON in the prompt and then parses whatever arrives. A fenced or
 // prose-wrapped reply still streams every field, because PartialJsonFieldParser

@@ -68,8 +68,8 @@ export const InvoiceExtractionSchema = z.object({
 export type ExtractionConfidence = z.infer<typeof ConfidenceEnum>;
 export type ExtractionFlag = z.infer<typeof Flag>;
 
-// Text or a number, whatever type the user picked. Streaming can't hold Claude
-// to a type, and an "Account number" set to number can still print as AC-4451.
+// Text or a number, whatever type the user picked. The streaming path only asks
+// for a type, and an "Account number" set to number can still print as AC-4451.
 const CustomFieldAnswer = FieldWithReasoning(z.union([z.string(), z.number()]));
 
 /** An extraction with any custom fields, keyed by id. The export routes take this back from the page. */

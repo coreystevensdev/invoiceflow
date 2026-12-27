@@ -162,7 +162,7 @@ The system prompt is 2,859 characters, roughly 714 tokens, and carries `cache_co
 
 The one-shot path uses `messages.create()` with `zodOutputFormat` and a Zod schema (extended at runtime for custom fields), then parses the reply with that same format. The SDK's `messages.parse()` does both in one call, but it throws on a cut-off reply before the app can read what it cost. The streaming path uses `messages.stream()`, prompt-based JSON constraints built from the same schema and a partial JSON parser; the final output is validated with `InvoiceExtractionSchema.safeParse`. Intermediate fields are provisional.
 
-Both paths then add the custom fields through `withCustomFields`, which reads only the ids that were asked for, so text on an invoice can't add a field of its own. Each answer is checked separately and keeps the name the user typed. Streaming can't hold Claude to a type, so a number field may come back as text ("AC-4451"), and an answer that is missing or malformed shows up empty instead of failing the invoice.
+Both paths then add the custom fields through `withCustomFields`, which reads only the ids that were asked for, so text on an invoice can't add a field of its own. Each answer is checked separately and keeps the name the user typed. The streaming path only asks for a type in the prompt, so a number field may come back as text ("AC-4451"), and an answer that is missing or malformed shows up empty instead of failing the invoice.
 
 The page holds back a field that isn't finished and says so under it. The server refuses the whole upload over one bad field, so sending it would block the invoice too.
 
