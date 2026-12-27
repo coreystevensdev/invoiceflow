@@ -338,12 +338,13 @@ export async function extractInvoice(
   const start = Date.now();
   const today = new Date().toISOString().slice(0, 10);
   const customFields = options.customFields ?? [];
-  const schema = buildExtractionSchema(customFields);
+  const format = zodOutputFormat(buildExtractionSchema(customFields));
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt <= EXTRACTION_MAX_RETRIES; attempt++) {
     try {
-      const response = await client.messages.parse(
+      // create, not parse: parse throws on a cut-off reply before its usage can be read.
+      const response = await client.messages.create(
         {
           model,
           max_tokens: EXTRACTION_MAX_TOKENS,
@@ -360,19 +361,10 @@ export async function extractInvoice(
               content: buildUserContent(input, today, customFields),
             },
           ],
-          output_config: {
-            format: zodOutputFormat(schema),
-          },
+          output_config: { format },
         },
         { signal },
       );
-
-      if (!response.parsed_output) {
-        throw new ExtractionError(
-          "model-API-failure",
-          "Claude returned an unparseable response.",
-        );
-      }
 
       const duration_ms = Date.now() - start;
       const usage: UsageSummary = {
@@ -408,12 +400,17 @@ export async function extractInvoice(
         recordCost(cost_usd);
       }
 
+      const text = response.content.find((block) => block.type === "text");
+      if (!text) {
+        throw new ExtractionError(
+          "model-API-failure",
+          "Claude returned an unparseable response.",
+        );
+      }
+      const invoice = format.parse(text.text);
+
       return {
-        invoice: withCustomFields(
-          response.parsed_output,
-          response.parsed_output,
-          customFields,
-        ),
+        invoice: withCustomFields(invoice, invoice, customFields),
         usage,
         duration_ms,
         model,

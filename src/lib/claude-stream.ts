@@ -1,11 +1,11 @@
 /**
  * Streaming extraction pipeline.
  *
- * Uses `client.messages.stream()` instead of `messages.parse()` so text
- * deltas arrive as Claude generates them. The tradeoff vs the non-streaming
- * path: `messages.parse()` uses `output_config` + `zodOutputFormat` for a
- * structured-output guarantee; streaming relies on the system prompt and
- * validates the final JSON with Zod after accumulation.
+ * Uses `client.messages.stream()` instead of `messages.create()` so text
+ * deltas arrive as Claude generates them. The tradeoff: the non-streaming
+ * path uses `output_config` + `zodOutputFormat` for a structured-output
+ * guarantee; streaming relies on the system prompt and validates the final
+ * JSON with Zod after accumulation.
  */
 
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
@@ -49,8 +49,8 @@ ${JSON.stringify(z.toJSONSchema(buildExtractionSchema(customFields)), null, 2)}`
 /**
  * Pull the JSON object out of a model response that may not be bare JSON.
  *
- * extractInvoice() does not need this: messages.parse() with output_config has
- * the API enforce the shape. Streaming has no equivalent, so this path asks for
+ * extractInvoice() does not need this: its output_config has the API enforce
+ * the shape. Streaming has no equivalent, so this path asks for
  * JSON in the prompt and takes what arrives, and a prompt is a request rather
  * than a guarantee. A fenced or prose-wrapped reply still streams every field,
  * because PartialJsonFieldParser scans for keys instead of parsing the document,
@@ -331,36 +331,7 @@ export async function* extractInvoiceStream(
         }
       }
 
-      // Stream complete: validate the accumulated JSON with Zod.
-      const rawParsed = extractJsonObject(accumulated);
-      if (rawParsed === null) {
-        // A length and nothing else. This branch used to fail with every field
-        // already delivered and nothing recorded about why, so it needed some
-        // signal, but the body is customer invoice content and StructuredPayload
-        // exists to keep that out of logs. The size alone separates "model wrote
-        // prose instead of JSON" from "model returned almost nothing".
-        logger?.warn({
-          category: "stream-unparseable-output",
-          output_length: accumulated.length,
-        });
-        yield {
-          type: "error",
-          code: "model-API-failure",
-          message: "Claude returned no parseable JSON object.",
-        };
-        return;
-      }
-
-      const validated = InvoiceExtractionSchema.safeParse(rawParsed);
-      if (!validated.success) {
-        yield {
-          type: "error",
-          code: "model-API-failure",
-          message: "Claude output did not match expected schema.",
-        };
-        return;
-      }
-
+      // Counted before the reply is checked, since Anthropic bills it either way.
       const finalMessage = await stream.finalMessage();
       const rawUsage = finalMessage.usage as unknown as Record<string, unknown>;
       const usage: UsageSummary = {
@@ -390,6 +361,36 @@ export async function* extractInvoiceStream(
           return;
         }
         recordCost(cost_usd);
+      }
+
+      // Stream complete: validate the accumulated JSON with Zod.
+      const rawParsed = extractJsonObject(accumulated);
+      if (rawParsed === null) {
+        // A length and nothing else. This branch used to fail with every field
+        // already delivered and nothing recorded about why, so it needed some
+        // signal, but the body is customer invoice content and StructuredPayload
+        // exists to keep that out of logs. The size alone separates "model wrote
+        // prose instead of JSON" from "model returned almost nothing".
+        logger?.warn({
+          category: "stream-unparseable-output",
+          output_length: accumulated.length,
+        });
+        yield {
+          type: "error",
+          code: "model-API-failure",
+          message: "Claude returned no parseable JSON object.",
+        };
+        return;
+      }
+
+      const validated = InvoiceExtractionSchema.safeParse(rawParsed);
+      if (!validated.success) {
+        yield {
+          type: "error",
+          code: "model-API-failure",
+          message: "Claude output did not match expected schema.",
+        };
+        return;
       }
 
       yield {

@@ -7,6 +7,7 @@ import {
   streamingSchemaConstraint,
 } from "./claude-stream";
 import { extractInvoice, InvoiceExtractionSchema } from "./claude";
+import { getMonthlyCumulativeUsd, resetMonthlyStateForTests } from "./cost";
 import type { CustomField } from "./custom-fields";
 
 describe("PartialJsonFieldParser", () => {
@@ -171,6 +172,10 @@ const account: CustomField = {
 };
 
 function streamed(body: unknown): Response {
+  return streamedText(JSON.stringify(body));
+}
+
+function streamedText(text: string): Response {
   const events = [
     {
       type: "message_start",
@@ -189,7 +194,7 @@ function streamed(body: unknown): Response {
     {
       type: "content_block_delta",
       index: 0,
-      delta: { type: "text_delta", text: JSON.stringify(body) },
+      delta: { type: "text_delta", text },
     },
     { type: "content_block_stop", index: 0 },
     {
@@ -207,7 +212,10 @@ function streamed(body: unknown): Response {
 
 // The SDK is real in both suites below and only the network is faked, so they
 // cover the request that goes out and the checks that run on the reply.
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetMonthlyStateForTests();
+});
 
 describe("extractInvoiceStream", () => {
   async function run(response: Response, customFields: CustomField[] = []) {
@@ -290,14 +298,20 @@ describe("extractInvoiceStream", () => {
 
     expect(last).toMatchObject({ type: "error", code: "model-credits-exhausted" });
   });
+
+  it.each([
+    ["is cut off", JSON.stringify(reply).slice(0, 200)],
+    ["doesn't fit the schema", JSON.stringify({ ...reply, line_items: "none" })],
+  ])("counts a reply that %s toward the monthly budget", async (_why, text) => {
+    const { last } = await run(streamedText(text));
+
+    expect(last).toMatchObject({ type: "error", code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
 });
 
 describe("extractInvoice", () => {
-  it("names custom fields too, since a batch of files comes this way", async () => {
-    const text = JSON.stringify({
-      ...reply,
-      custom_fields: { "field-1": answer(4451) },
-    });
+  function replyWith(content: { type: "text"; text: string }[]) {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(async () =>
@@ -306,13 +320,21 @@ describe("extractInvoice", () => {
           type: "message",
           role: "assistant",
           model: "claude-sonnet-4-6",
-          content: [{ type: "text", text }],
+          content,
           stop_reason: "end_turn",
           stop_sequence: null,
           usage: { input_tokens: 10, output_tokens: 20 },
         }),
       ),
     );
+  }
+
+  it("names custom fields too, since a batch of files comes this way", async () => {
+    const text = JSON.stringify({
+      ...reply,
+      custom_fields: { "field-1": answer(4451) },
+    });
+    replyWith([{ type: "text", text }]);
 
     const { invoice } = await extractInvoice(
       { kind: "text", text: "INVOICE" },
@@ -323,5 +345,17 @@ describe("extractInvoice", () => {
       name: "Account number",
       value: 4451,
     });
+  });
+
+  it.each([
+    ["is cut off", [{ type: "text" as const, text: JSON.stringify(reply).slice(0, 200) }]],
+    ["has no text", []],
+  ])("counts a reply that %s toward the monthly budget", async (_why, content) => {
+    replyWith(content);
+
+    await expect(
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
+    ).rejects.toMatchObject({ code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
   });
 });
