@@ -66,9 +66,7 @@ async function runOne(fixture: Fixture): Promise<InvoiceScore> {
     const extraction = await extractInvoice(input, {});
     const actualGT = invoiceToGroundTruth(extraction.invoice as unknown as Record<string, unknown>);
     const fields = scoreInvoice(fixture.expected, actualGT);
-    const overallPass = fields
-      .filter((f) => fixture.expected[f.field] !== null)
-      .every((f) => f.match);
+    const overallPass = fields.every((f) => f.match);
 
     return {
       fixture: fixture.meta,

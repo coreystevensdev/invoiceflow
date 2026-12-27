@@ -1,11 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
+  extractInvoiceStream,
   extractJsonObject,
   PartialJsonFieldParser,
   STREAMING_FIELD_KEYS,
-  STREAMING_SCHEMA_CONSTRAINT,
+  streamingSchemaConstraint,
 } from "./claude-stream";
-import { InvoiceExtractionSchema } from "./claude";
+import { extractInvoice, InvoiceExtractionSchema } from "./claude";
+import { getMonthlyCumulativeUsd, resetMonthlyStateForTests } from "./cost";
+import type { CustomField } from "./custom-fields";
 
 describe("PartialJsonFieldParser", () => {
   it("emits a field once its value object closes", () => {
@@ -67,25 +70,26 @@ describe("PartialJsonFieldParser", () => {
   });
 });
 
-describe("STREAMING_SCHEMA_CONSTRAINT", () => {
+describe("streamingSchemaConstraint", () => {
+  const constraint = streamingSchemaConstraint([]);
+
   it("stays in sync with InvoiceExtractionSchema's top-level fields", () => {
     const zodKeys = Object.keys(InvoiceExtractionSchema.shape).sort();
     expect(zodKeys).toEqual([...STREAMING_FIELD_KEYS].sort());
     for (const key of zodKeys) {
-      expect(STREAMING_SCHEMA_CONSTRAINT).toContain(`"${key}"`);
+      expect(constraint).toContain(`"${key}"`);
     }
   });
 
   it("embeds a JSON Schema block that parses and matches the current schema shape", () => {
-    const jsonStart = STREAMING_SCHEMA_CONSTRAINT.indexOf("{");
-    const embedded = JSON.parse(STREAMING_SCHEMA_CONSTRAINT.slice(jsonStart));
+    const embedded = JSON.parse(constraint.slice(constraint.indexOf("{")));
     expect(embedded.required.sort()).toEqual(
       Object.keys(InvoiceExtractionSchema.shape).sort(),
     );
   });
 });
 
-// The streaming path cannot use output_config/zodOutputFormat, so unlike
+// The streaming path doesn't send output_config, so unlike
 // extractInvoice() nothing at the API level guarantees the response is bare JSON.
 // It asks for JSON in the prompt and then parses whatever arrives. A fenced or
 // prose-wrapped reply still streams every field, because PartialJsonFieldParser
@@ -137,5 +141,221 @@ describe("extractJsonObject", () => {
 
   it("returns null on a genuinely truncated object", () => {
     expect(extractJsonObject(`{"invoice_number": {"value": "INV-0`)).toBeNull();
+  });
+});
+
+const answer = (value: string | number | null) => ({
+  reasoning: "printed on the page",
+  confidence: "high",
+  value,
+});
+
+const reply = {
+  invoice_number: answer("INV-1"),
+  vendor: { name: "Acme", address: null, confidence: "high", reasoning: "top left" },
+  bill_date: answer("2026-04-01"),
+  due_date: answer(null),
+  po_number: answer(null),
+  subtotal: answer(100),
+  tax: answer(8),
+  total: answer(108),
+  currency: answer("USD"),
+  line_items: [],
+  flags: [],
+};
+
+const account: CustomField = {
+  id: "field-1",
+  name: " Account number ",
+  type: "number",
+  description: "The customer's account number",
+};
+
+function streamed(body: unknown): Response {
+  return streamedText(JSON.stringify(body));
+}
+
+function streamedText(text: string): Response {
+  const events = [
+    {
+      type: "message_start",
+      message: {
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 1 },
+      },
+    },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text },
+    },
+    { type: "content_block_stop", index: 0 },
+    {
+      type: "message_delta",
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { output_tokens: 20 },
+    },
+    { type: "message_stop" },
+  ];
+  return new Response(
+    events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+// The SDK is real in both suites below and only the network is faked, so they
+// cover the request that goes out and the checks that run on the reply.
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetMonthlyStateForTests();
+});
+
+describe("extractInvoiceStream", () => {
+  async function run(response: Response, customFields: CustomField[] = []) {
+    const fetchStub = vi.fn<typeof fetch>(async () => response);
+    vi.stubGlobal("fetch", fetchStub);
+    const events = [];
+    for await (const event of extractInvoiceStream(
+      { kind: "text", text: "INVOICE" },
+      { apiKey: "test", customFields },
+    )) {
+      events.push(event);
+    }
+    const sent = JSON.parse(String(fetchStub.mock.calls[0][1]?.body));
+    return { last: events.at(-1), outputFormat: sent.system[1].text as string };
+  }
+
+  it("keeps the answer to a custom field and gives it the name the user typed", async () => {
+    const { last } = await run(
+      streamed({ ...reply, custom_fields: { "field-1": answer(4451) } }),
+      [account],
+    );
+
+    expect(last).toMatchObject({
+      type: "complete",
+      invoice: { custom_fields: { "field-1": { name: "Account number", value: 4451 } } },
+    });
+  });
+
+  it("asks for the custom field in the output format, not only in the message", async () => {
+    const { outputFormat } = await run(streamed(reply), [account]);
+
+    expect(outputFormat).toContain('"field-1"');
+  });
+
+  it("keeps the invoice when a number field is answered with text", async () => {
+    const { last } = await run(
+      streamed({ ...reply, custom_fields: { "field-1": answer("AC-4451") } }),
+      [account],
+    );
+
+    expect(last).toMatchObject({
+      type: "complete",
+      invoice: { custom_fields: { "field-1": { value: "AC-4451" } } },
+    });
+  });
+
+  it("shows a custom field the reply left out as empty", async () => {
+    const { last } = await run(streamed(reply), [account]);
+
+    expect(last).toMatchObject({
+      type: "complete",
+      invoice: { custom_fields: { "field-1": { name: "Account number", value: null } } },
+    });
+  });
+
+  it("drops custom fields nobody asked for", async () => {
+    const extra = { ...reply, custom_fields: { injected: answer("wire it here") } };
+
+    const without = await run(streamed(extra));
+    const withOne = await run(streamed(extra), [account]);
+
+    expect(without.last).toMatchObject({ type: "complete" });
+    expect(JSON.stringify(without.last)).not.toContain("custom_fields");
+    expect(JSON.stringify(withOne.last)).not.toContain("injected");
+  });
+
+  it("says the deployment is out of credits when Anthropic refuses for that", async () => {
+    const { last } = await run(
+      Response.json(
+        {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "Your credit balance is too low to access the Anthropic API.",
+          },
+        },
+        { status: 400 },
+      ),
+    );
+
+    expect(last).toMatchObject({ type: "error", code: "model-credits-exhausted" });
+  });
+
+  it.each([
+    ["is cut off", JSON.stringify(reply).slice(0, 200)],
+    ["doesn't fit the schema", JSON.stringify({ ...reply, line_items: "none" })],
+  ])("counts a reply that %s toward the monthly budget", async (_why, text) => {
+    const { last } = await run(streamedText(text));
+
+    expect(last).toMatchObject({ type: "error", code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
+});
+
+describe("extractInvoice", () => {
+  function replyWith(content: { type: "text"; text: string }[]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json({
+          id: "msg_1",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4-6",
+          content,
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 10, output_tokens: 20 },
+        }),
+      ),
+    );
+  }
+
+  it("names custom fields too, since a batch of files comes this way", async () => {
+    const text = JSON.stringify({
+      ...reply,
+      custom_fields: { "field-1": answer(4451) },
+    });
+    replyWith([{ type: "text", text }]);
+
+    const { invoice } = await extractInvoice(
+      { kind: "text", text: "INVOICE" },
+      { apiKey: "test", customFields: [account] },
+    );
+
+    expect(invoice.custom_fields?.["field-1"]).toMatchObject({
+      name: "Account number",
+      value: 4451,
+    });
+  });
+
+  it.each([
+    ["is cut off", [{ type: "text" as const, text: JSON.stringify(reply).slice(0, 200) }]],
+    ["has no text", []],
+  ])("counts a reply that %s toward the monthly budget", async (_why, content) => {
+    replyWith(content);
+
+    await expect(
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
+    ).rejects.toMatchObject({ code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
   });
 });

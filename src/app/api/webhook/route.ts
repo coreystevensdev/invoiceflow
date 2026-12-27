@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { InvoiceExtractionSchema } from "@/lib/claude";
+import {
+  InvoiceWithCustomFieldsSchema,
+  type InvoiceExtraction,
+} from "@/lib/claude";
 import { confidenceSummary } from "@/lib/validate";
 import { toErrorResponse } from "@/lib/errors";
 import { createLogger } from "@/lib/log";
@@ -12,12 +15,12 @@ export const maxDuration = 60;
 
 const RequestSchema = z.object({
   webhook_url: z.string().url(),
-  invoice: InvoiceExtractionSchema,
+  invoice: InvoiceWithCustomFieldsSchema,
   verbose: z.boolean().default(false),
   idempotency_key: z.string().min(1).max(255).optional(),
 });
 
-function stripReasoning(invoice: z.infer<typeof InvoiceExtractionSchema>) {
+function stripReasoning(invoice: InvoiceExtraction) {
   const drop = <T extends { reasoning?: unknown }>(
     obj: T,
   ): Omit<T, "reasoning"> => {
@@ -38,6 +41,11 @@ function stripReasoning(invoice: z.infer<typeof InvoiceExtractionSchema>) {
     currency: drop(invoice.currency),
     line_items: invoice.line_items.map((li) => drop(li)),
     flags: invoice.flags,
+    ...(invoice.custom_fields && {
+      custom_fields: Object.fromEntries(
+        Object.entries(invoice.custom_fields).map(([id, f]) => [id, drop(f)]),
+      ),
+    }),
   };
 }
 

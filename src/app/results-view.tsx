@@ -162,6 +162,9 @@ function FieldRow({
   }, [isEditing]);
 
   const commit = () => {
+    setIsEditing(false);
+    // The box shows money to the cent, so saving it untouched would round a price like 0.0125.
+    if (draft === draftFromField()) return;
     const trimmed = draft.trim();
     if (money) {
       if (trimmed === "") {
@@ -174,7 +177,6 @@ function FieldRow({
     } else {
       onSave(trimmed === "" ? null : trimmed);
     }
-    setIsEditing(false);
   };
 
   const cancel = () => setIsEditing(false);
@@ -380,6 +382,8 @@ function EditableCell({
   }, [isEditing]);
 
   const commit = () => {
+    setIsEditing(false);
+    if (draft === draftFromValue()) return;
     const trimmed = draft.trim();
     if (kind === "text") {
       onSave(trimmed === "" ? null : trimmed);
@@ -392,7 +396,6 @@ function EditableCell({
         if (Number.isFinite(parsed)) onSave(parsed);
       }
     }
-    setIsEditing(false);
   };
 
   const alignClass = align === "right" ? "text-right" : "text-left";
@@ -817,11 +820,7 @@ export function ResultsView({
                 ...prev,
                 custom_fields: {
                   ...(prev.custom_fields ?? {}),
-                  [cf.id]: {
-                    value: v,
-                    confidence: prev.custom_fields?.[cf.id]?.confidence ?? ext.confidence,
-                    reasoning: prev.custom_fields?.[cf.id]?.reasoning ?? ext.reasoning,
-                  },
+                  [cf.id]: { ...ext, value: v },
                 },
               })),
           },

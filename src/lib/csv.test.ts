@@ -113,6 +113,86 @@ describe("toLineItemCsv", () => {
   });
 });
 
+describe("cells that start like a formula", () => {
+  it.each(["=1+1", "+1+1", "-1+1", "@SUM(A1)"])("keeps %s as text", (name) => {
+    const csv = toSummaryCsv([
+      makeInvoice({
+        vendor: { name, address: null, confidence: "high", reasoning: "" },
+      }),
+    ]);
+    expect(csv.split("\r\n")[1].split(",")[1]).toBe(`"\t${name}"`);
+  });
+
+  it("leaves negative amounts alone, as numbers or as text", () => {
+    const csv = toSummaryCsv([
+      makeInvoice({
+        total: { value: -45.5, confidence: "high", reasoning: "" },
+        custom_fields: {
+          f1: { name: "Credit", value: "-45.50", confidence: "high", reasoning: "" },
+        },
+      }),
+    ]);
+    const row = csv.split("\r\n")[1].split(",");
+    expect([row[8], row.at(-1)]).toEqual(["-45.5", "-45.50"]);
+  });
+});
+
+describe("custom field columns", () => {
+  const custom = (name: string, value: string | number | null) => ({
+    name,
+    value,
+    confidence: "high" as const,
+    reasoning: "",
+  });
+
+  it("adds a summary column named after the field", () => {
+    const csv = toSummaryCsv([
+      makeInvoice({ custom_fields: { f1: custom("Account number", "AC-4451") } }),
+    ]);
+    const [header, row] = csv.split("\r\n");
+
+    expect(header.endsWith(",flags,Account number")).toBe(true);
+    expect(row.endsWith(",AC-4451")).toBe(true);
+  });
+
+  it("repeats the value on every line item row", () => {
+    const csv = toLineItemCsv([
+      makeInvoice({
+        custom_fields: { f1: custom("Account number", "AC-4451") },
+        line_items: [
+          { description: "A", quantity: 1, unit_price: 50, amount: 50 },
+          { description: "B", quantity: 1, unit_price: 50, amount: 50 },
+        ],
+      }),
+      makeInvoice({ custom_fields: { f1: custom("Account number", "AC-9") } }),
+    ]);
+    const rows = csv.split("\r\n");
+
+    expect(rows[0].endsWith(",line_amount,Account number")).toBe(true);
+    expect(rows.slice(1).map((r) => r.split(",").at(-1))).toEqual([
+      "AC-4451",
+      "AC-4451",
+      "AC-9",
+    ]);
+  });
+
+  it("keeps invoices with different fields lined up under one header", () => {
+    const csv = toSummaryCsv([
+      makeInvoice({ custom_fields: { f1: custom("Account number", "AC-4451") } }),
+      makeInvoice({ custom_fields: { f2: custom("Job site", "Dock 4") } }),
+      makeInvoice(),
+    ]);
+    const tails = csv.split("\r\n").map((r) => r.split(",").slice(-2));
+
+    expect(tails).toEqual([
+      ["Account number", "Job site"],
+      ["AC-4451", ""],
+      ["", "Dock 4"],
+      ["", ""],
+    ]);
+  });
+});
+
 describe("toCsv", () => {
   it("dispatches to the summary formatter", () => {
     const csv = toCsv([makeInvoice()], "summary");
