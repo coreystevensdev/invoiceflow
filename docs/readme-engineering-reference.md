@@ -216,7 +216,7 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 
 `cost_usd` prices cache writes at 1.25× and cache reads at 0.1× the input rate, the same way Anthropic bills them. Counting only uncached `input_tokens` would subtract the cached prefix from every request, and since that prefix is the same for all of them, dropping it inflates the ratio between two ordinary invoices. The median layer compares ratios, so it would abort real extractions while believing it had caught an anomaly.
 
-Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Every reply that arrives counts toward the month, including one that was cut off or didn't fit the schema, because Anthropic bills for those too. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
+Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Every reply that arrives counts toward the month, including one that was cut off or didn't fit the schema, because Anthropic bills for those too. When someone leaves during a one-shot extraction the call is cancelled, and since that reports no usage it counts at the median cost. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
 
 ## Extraction accuracy
 
