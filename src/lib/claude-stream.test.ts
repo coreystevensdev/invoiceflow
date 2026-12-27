@@ -214,6 +214,7 @@ function streamedText(text: string): Response {
 // cover the request that goes out and the checks that run on the reply.
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   resetMonthlyStateForTests();
 });
 
@@ -357,5 +358,45 @@ describe("extractInvoice", () => {
       extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
     ).rejects.toMatchObject({ code: "model-API-failure" });
     expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
+});
+
+// Both ways in, each reduced to the event or the error it ends with.
+describe.each([
+  [
+    "one file",
+    async () => {
+      const events = [];
+      for await (const event of extractInvoiceStream(
+        { kind: "text", text: "INVOICE" },
+        { apiKey: "test" },
+      )) {
+        events.push(event);
+      }
+      return events.at(-1);
+    },
+  ],
+  [
+    "a batch",
+    () =>
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }).catch(
+        (err: unknown) => err,
+      ),
+  ],
+])("extracting %s", (_name, outcome) => {
+  it("says it took too long when no reply comes in time", async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(20));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+
+    expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
   });
 });

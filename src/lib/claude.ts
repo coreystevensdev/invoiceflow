@@ -421,10 +421,8 @@ export async function extractInvoice(
       lastError = err;
       if (err instanceof ExtractionError) throw err;
 
-      const isAbort =
-        (err instanceof Error && err.name === "AbortError") ||
-        (err instanceof DOMException && err.name === "TimeoutError");
-      if (isAbort) {
+      // The SDK throws its own error type for an abort, so don't go by the name.
+      if (timeoutSignal.aborted) {
         throw new ExtractionError(
           "extraction-timeout",
           `Extraction exceeded ${EXTRACTION_TIMEOUT_MS} ms.`,

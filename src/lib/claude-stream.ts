@@ -406,10 +406,7 @@ export async function* extractInvoiceStream(
     } catch (err) {
       lastError = err;
 
-      const isAbort =
-        (err instanceof Error && err.name === "AbortError") ||
-        (err instanceof DOMException && err.name === "TimeoutError");
-      if (isAbort) {
+      if (timeoutSignal.aborted) {
         yield {
           type: "error",
           code: "extraction-timeout",
