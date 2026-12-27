@@ -30,6 +30,8 @@ Negative:
 
 The model is env-swappable via `CLAUDE_MODEL` (default `claude-sonnet-4-6`, escalation to `claude-opus-4-7` for hard inputs). The pipeline is vendor-neutral at the JSON-schema seam, so a future port to a different provider is a `claude.ts` rewrite, not a system rewrite.
 
+Since 2026-12-26 the one-shot path calls `messages.create(...)` and parses the reply with the same Zod format. `messages.parse(...)` throws on a cut-off reply before its `usage` can be read, so the most expensive replies never reached the monthly budget.
+
 ## Alternatives considered
 
 **Vercel AI Gateway with `provider/model` strings.** The recommended path on Vercel. Would lose `cache_control: ephemeral` (Anthropic-specific) and the Zod-based structured output helper that lives in `@anthropic-ai/sdk`'s `messages.parse`. Both are load-bearing for cost economics and code simplicity respectively.

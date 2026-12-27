@@ -1,11 +1,11 @@
 /**
  * Streaming extraction pipeline.
  *
- * Uses `client.messages.stream()` instead of `messages.parse()` so text
- * deltas arrive as Claude generates them. The tradeoff vs the non-streaming
- * path: `messages.parse()` uses `output_config` + `zodOutputFormat` for a
- * structured-output guarantee; streaming relies on the system prompt and
- * validates the final JSON with Zod after accumulation.
+ * Uses `client.messages.stream()` instead of `messages.create()` so text
+ * deltas arrive as Claude generates them. The tradeoff: the non-streaming
+ * path uses `output_config` + `zodOutputFormat` for a structured-output
+ * guarantee; streaming relies on the system prompt and validates the final
+ * JSON with Zod after accumulation.
  */
 
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
@@ -16,8 +16,11 @@ import {
   EXTRACTION_MAX_TOKENS,
   EXTRACTION_TIMEOUT_MS,
   EXTRACTION_MAX_RETRIES,
-  getExtractionModel,
+  buildExtractionSchema,
   buildUserContent,
+  getExtractionModel,
+  isCreditExhausted,
+  withCustomFields,
   type ExtractionInput,
   type UsageSummary,
 } from "./claude";
@@ -30,13 +33,15 @@ import {
 } from "./cost";
 import type { Logger } from "./log";
 
-// Derived from InvoiceExtractionSchema via z.toJSONSchema (zod v4 built-in,
-// no separate schema-to-JSON-Schema dependency needed) so the streaming
-// path can't drift from the Zod schema that drives the non-streaming path's
-// zodOutputFormat. The streaming path can't consume the Zod schema directly
-// since output_config/zodOutputFormat has no SSE equivalent.
-export const STREAMING_SCHEMA_CONSTRAINT = `EXACT OUTPUT FORMAT - no variations allowed. Respond with JSON matching this JSON Schema exactly:
-${JSON.stringify(z.toJSONSchema(InvoiceExtractionSchema), null, 2)}`;
+// Derived via z.toJSONSchema (zod v4 built-in, no separate
+// schema-to-JSON-Schema dependency needed) from the same Zod schema that drives
+// the non-streaming path's zodOutputFormat, so the two can't drift. The API
+// can enforce a format on a stream too, through output_config. This path asks
+// for it in the prompt instead.
+export function streamingSchemaConstraint(customFields: CustomField[]): string {
+  return `EXACT OUTPUT FORMAT - no variations allowed. Respond with JSON matching this JSON Schema exactly:
+${JSON.stringify(z.toJSONSchema(buildExtractionSchema(customFields)), null, 2)}`;
+}
 
 // Top-level keys the InvoiceExtractionSchema expects, in the order Claude
 // typically generates them. Used by the partial-JSON parser to know which
@@ -44,8 +49,8 @@ ${JSON.stringify(z.toJSONSchema(InvoiceExtractionSchema), null, 2)}`;
 /**
  * Pull the JSON object out of a model response that may not be bare JSON.
  *
- * extractInvoice() does not need this: messages.parse() with output_config has
- * the API enforce the shape. Streaming has no equivalent, so this path asks for
+ * extractInvoice() does not need this: its output_config has the API enforce
+ * the shape. This path doesn't send one, so it asks for
  * JSON in the prompt and takes what arrives, and a prompt is a request rather
  * than a guarantee. A fenced or prose-wrapped reply still streams every field,
  * because PartialJsonFieldParser scans for keys instead of parsing the document,
@@ -299,7 +304,7 @@ export async function* extractInvoiceStream(
             },
             {
               type: "text",
-              text: STREAMING_SCHEMA_CONSTRAINT,
+              text: streamingSchemaConstraint(customFields),
             },
           ],
           messages: [
@@ -324,6 +329,38 @@ export async function* extractInvoiceStream(
             yield { type: "field", field: f.field, value: f.value };
           }
         }
+      }
+
+      // Counted before the reply is checked, since Anthropic bills it either way.
+      const finalMessage = await stream.finalMessage();
+      const rawUsage = finalMessage.usage as unknown as Record<string, unknown>;
+      const usage: UsageSummary = {
+        input_tokens: finalMessage.usage.input_tokens,
+        output_tokens: finalMessage.usage.output_tokens,
+        cache_creation_input_tokens:
+          typeof rawUsage.cache_creation_input_tokens === "number"
+            ? rawUsage.cache_creation_input_tokens
+            : null,
+        cache_read_input_tokens:
+          typeof rawUsage.cache_read_input_tokens === "number"
+            ? rawUsage.cache_read_input_tokens
+            : null,
+      };
+
+      const cost_usd = computeCost(usage, model);
+      if (cost_usd !== null) {
+        recordMonthlyCost(cost_usd);
+        const budget = exceedsBudget(cost_usd);
+        if (budget.exceeded) {
+          logger?.warn({ category: "cost-budget-exceeded", cost_usd });
+          yield {
+            type: "error",
+            code: "cost-budget-exceeded",
+            message: "Cost exceeded cap.",
+          };
+          return;
+        }
+        recordCost(cost_usd);
       }
 
       // Stream complete: validate the accumulated JSON with Zod.
@@ -356,40 +393,9 @@ export async function* extractInvoiceStream(
         return;
       }
 
-      const finalMessage = await stream.finalMessage();
-      const rawUsage = finalMessage.usage as unknown as Record<string, unknown>;
-      const usage: UsageSummary = {
-        input_tokens: finalMessage.usage.input_tokens,
-        output_tokens: finalMessage.usage.output_tokens,
-        cache_creation_input_tokens:
-          typeof rawUsage.cache_creation_input_tokens === "number"
-            ? rawUsage.cache_creation_input_tokens
-            : null,
-        cache_read_input_tokens:
-          typeof rawUsage.cache_read_input_tokens === "number"
-            ? rawUsage.cache_read_input_tokens
-            : null,
-      };
-
-      const cost_usd = computeCost(usage, model);
-      if (cost_usd !== null) {
-        recordMonthlyCost(cost_usd);
-        const budget = exceedsBudget(cost_usd);
-        if (budget.exceeded) {
-          logger?.warn({ category: "cost-budget-exceeded", cost_usd });
-          yield {
-            type: "error",
-            code: "cost-budget-exceeded",
-            message: "Cost exceeded cap.",
-          };
-          return;
-        }
-        recordCost(cost_usd);
-      }
-
       yield {
         type: "complete",
-        invoice: validated.data,
+        invoice: withCustomFields(validated.data, rawParsed, customFields),
         usage,
         duration_ms: Date.now() - start,
         model,
@@ -433,5 +439,11 @@ export async function* extractInvoiceStream(
 
   const message =
     lastError instanceof Error ? lastError.message : "Unknown extraction failure.";
-  yield { type: "error", code: "model-API-failure", message };
+  yield {
+    type: "error",
+    code: isCreditExhausted(lastError)
+      ? "model-credits-exhausted"
+      : "model-API-failure",
+    message,
+  };
 }

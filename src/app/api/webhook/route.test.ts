@@ -128,6 +128,32 @@ describe("POST /api/webhook body validation", () => {
 });
 
 describe("POST /api/webhook outbound delivery", () => {
+  it("never calls a private address", async () => {
+    const response = await POST(
+      buildRequest({
+        webhook_url: "http://127.0.0.1/hook",
+        invoice: fixtureInvoice(),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBe("webhook-url-blocked");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("doesn't follow a redirect, which could lead to a private address", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 302 }));
+
+    await POST(
+      buildRequest({
+        webhook_url: "https://example.com/hook",
+        invoice: fixtureInvoice(),
+      }),
+    );
+
+    expect((fetchSpy.mock.calls[0]![1] as RequestInit).redirect).toBe("manual");
+  });
+
   it("returns 502 webhook-failed when the outbound fetch throws", async () => {
     fetchSpy.mockRejectedValueOnce(new Error("network down"));
 
@@ -166,6 +192,26 @@ describe("POST /api/webhook outbound delivery", () => {
     expect(sent.invoice.invoice_number).not.toHaveProperty("reasoning");
     expect(sent.invoice.vendor).not.toHaveProperty("reasoning");
     expect(sent.invoice.line_items[0]).not.toHaveProperty("reasoning");
+  });
+
+  it("sends custom fields with the names the user gave them", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+
+    await POST(
+      buildRequest({
+        webhook_url: "https://example.com/hook",
+        invoice: {
+          ...fixtureInvoice(),
+          custom_fields: { f1: { ...baseField("AC-4451"), name: "Account number" } },
+        },
+      }),
+    );
+
+    const [, init] = fetchSpy.mock.calls[0]!;
+    const sent = JSON.parse(String((init as RequestInit).body));
+    expect(sent.invoice.custom_fields).toEqual({
+      f1: { name: "Account number", value: "AC-4451", confidence: "high" },
+    });
   });
 
   it("preserves reasoning in the outbound payload when verbose=true", async () => {

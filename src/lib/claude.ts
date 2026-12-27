@@ -65,31 +65,21 @@ export const InvoiceExtractionSchema = z.object({
   flags: z.array(Flag),
 });
 
-type BaseInvoiceExtraction = z.infer<typeof InvoiceExtractionSchema>;
 export type ExtractionConfidence = z.infer<typeof ConfidenceEnum>;
 export type ExtractionFlag = z.infer<typeof Flag>;
 
-/**
- * A user-defined custom field's extraction result. Same {value, confidence,
- * reasoning} shape as the standard fields but with a wider value type since
- * custom fields can be string-, number-, or date-typed (date stays a string
- * at the schema level).
- */
-export interface CustomFieldExtraction {
-  value: string | number | null;
-  confidence: ExtractionConfidence;
-  reasoning: string;
-}
+// Text or a number, whatever type the user picked. The streaming path only asks
+// for a type, and an "Account number" set to number can still print as AC-4451.
+const CustomFieldAnswer = FieldWithReasoning(z.union([z.string(), z.number()]));
 
-/**
- * Invoice extraction with optional user-defined custom fields. The base
- * shape comes from InvoiceExtractionSchema; custom_fields is added at the
- * type level (the runtime schema is built per-request when custom fields
- * are supplied) so consumers that don't care can ignore the optional key.
- */
-export type InvoiceExtraction = BaseInvoiceExtraction & {
-  custom_fields?: Record<string, CustomFieldExtraction>;
-};
+/** An extraction with any custom fields, keyed by id. The export routes take this back from the page. */
+export const InvoiceWithCustomFieldsSchema = InvoiceExtractionSchema.extend({
+  custom_fields: z
+    .record(z.string(), CustomFieldAnswer.extend({ name: z.string().optional() }))
+    .optional(),
+});
+
+export type InvoiceExtraction = z.infer<typeof InvoiceWithCustomFieldsSchema>;
 
 /**
  * Build a Zod schema for the response when custom fields are in play.
@@ -97,8 +87,8 @@ export type InvoiceExtraction = BaseInvoiceExtraction & {
  * (which depends on the JSON Schema sent to Anthropic) stays stable for
  * the common no-custom-fields case.
  */
-function buildExtractionSchema(customFields: CustomField[] | undefined) {
-  if (!customFields || customFields.length === 0) {
+export function buildExtractionSchema(customFields: CustomField[]) {
+  if (customFields.length === 0) {
     return InvoiceExtractionSchema;
   }
   const customShape: Record<string, z.ZodTypeAny> = {};
@@ -109,6 +99,37 @@ function buildExtractionSchema(customFields: CustomField[] | undefined) {
   return InvoiceExtractionSchema.extend({
     custom_fields: z.object(customShape),
   });
+}
+
+/**
+ * Adds the custom fields that were asked for, with the names the user gave them.
+ * Anything else in the reply stays out: text on an invoice can talk the model
+ * into extra fields, and the CSV and the webhook would pass them on.
+ */
+export function withCustomFields(
+  invoice: InvoiceExtraction,
+  reply: unknown,
+  customFields: CustomField[],
+): InvoiceExtraction {
+  if (customFields.length === 0) return invoice;
+  const answers =
+    (reply as { custom_fields?: Record<string, unknown> }).custom_fields ?? {};
+  return {
+    ...invoice,
+    custom_fields: Object.fromEntries(
+      customFields.map((f) => {
+        const answer = CustomFieldAnswer.safeParse(answers[f.id]);
+        const field = answer.success
+          ? answer.data
+          : {
+              value: null,
+              confidence: "low" as const,
+              reasoning: "Claude's reply had no usable answer for this field.",
+            };
+        return [f.id, { ...field, name: f.name.trim() || f.id }];
+      }),
+    ),
+  };
 }
 
 export const EXTRACTION_SYSTEM_PROMPT = `You are an expert accounts payable clerk with 15 years of experience reading invoices across industries and languages. Your job is to extract structured data from raw invoice text with maximum accuracy and transparency.
@@ -317,12 +338,13 @@ export async function extractInvoice(
   const start = Date.now();
   const today = new Date().toISOString().slice(0, 10);
   const customFields = options.customFields ?? [];
-  const schema = buildExtractionSchema(customFields);
+  const format = zodOutputFormat(buildExtractionSchema(customFields));
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt <= EXTRACTION_MAX_RETRIES; attempt++) {
     try {
-      const response = await client.messages.parse(
+      // create, not parse: parse throws on a cut-off reply before its usage can be read.
+      const response = await client.messages.create(
         {
           model,
           max_tokens: EXTRACTION_MAX_TOKENS,
@@ -339,19 +361,10 @@ export async function extractInvoice(
               content: buildUserContent(input, today, customFields),
             },
           ],
-          output_config: {
-            format: zodOutputFormat(schema),
-          },
+          output_config: { format },
         },
         { signal },
       );
-
-      if (!response.parsed_output) {
-        throw new ExtractionError(
-          "model-API-failure",
-          "Claude returned an unparseable response.",
-        );
-      }
 
       const duration_ms = Date.now() - start;
       const usage: UsageSummary = {
@@ -387,8 +400,17 @@ export async function extractInvoice(
         recordCost(cost_usd);
       }
 
+      const text = response.content.find((block) => block.type === "text");
+      if (!text) {
+        throw new ExtractionError(
+          "model-API-failure",
+          "Claude returned an unparseable response.",
+        );
+      }
+      const invoice = format.parse(text.text);
+
       return {
-        invoice: response.parsed_output,
+        invoice: withCustomFields(invoice, invoice, customFields),
         usage,
         duration_ms,
         model,

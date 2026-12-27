@@ -195,6 +195,9 @@ export function confidenceSummary(
     [invoice.total.confidence, invoice.total.value !== null],
     [invoice.currency.confidence, invoice.currency.value !== null],
   ];
+  for (const custom of Object.values(invoice.custom_fields ?? {})) {
+    fields.push([custom.confidence, custom.value !== null]);
+  }
   for (const [confidence, read] of fields) {
     if (read) summary[confidence]++;
     else summary.empty++;
