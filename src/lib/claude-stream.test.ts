@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   extractInvoiceStream,
@@ -9,6 +10,8 @@ import {
 import { extractInvoice, InvoiceExtractionSchema } from "./claude";
 import { getMonthlyCumulativeUsd, resetMonthlyStateForTests } from "./cost";
 import type { CustomField } from "./custom-fields";
+
+vi.mock("node:timers/promises", { spy: true });
 
 describe("PartialJsonFieldParser", () => {
   it("emits a field once its value object closes", () => {
@@ -215,6 +218,7 @@ function streamedText(text: string): Response {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.mocked(sleep).mockReset();
   resetMonthlyStateForTests();
 });
 
@@ -384,9 +388,19 @@ describe.each([
       ),
   ],
 ])("extracting %s", (_name, outcome) => {
-  it("says it took too long when no reply comes in time", async () => {
+  function runOutOfTime() {
     const timeout = AbortSignal.timeout.bind(AbortSignal);
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(20));
+  }
+
+  const refusal = (status: number, headers?: HeadersInit) =>
+    Response.json(
+      { type: "error", error: { type: "api_error", message: "not now" } },
+      { status, headers },
+    );
+
+  it("says it took too long when no reply comes in time", async () => {
+    runOutOfTime();
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(
@@ -396,6 +410,34 @@ describe.each([
           }),
       ),
     );
+
+    expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
+  });
+
+  it.each([
+    ["answers with an error", async () => refusal(500)],
+    ["can't be reached", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("tries three times when Anthropic %s", async (_why, respond) => {
+    vi.mocked(sleep).mockResolvedValue(undefined);
+    const fetchStub = vi.fn<typeof fetch>(respond);
+    vi.stubGlobal("fetch", fetchStub);
+
+    expect(await outcome()).toMatchObject({ code: "model-API-failure" });
+    expect(fetchStub).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(sleep).mock.calls.map(([ms]) => ms)).toEqual([400, 800]);
+  });
+
+  it("waits as long as Anthropic asks when it is rate limiting", async () => {
+    vi.mocked(sleep).mockResolvedValue(undefined);
+    vi.stubGlobal("fetch", async () => refusal(429, { "retry-after": "30" }));
+
+    await outcome();
+    expect(vi.mocked(sleep).mock.calls.map(([ms]) => ms)).toEqual([30_000, 30_000]);
+  });
+
+  it("stops waiting to try again once its own time is up", async () => {
+    runOutOfTime();
+    vi.stubGlobal("fetch", async () => refusal(429, { "retry-after": "60" }));
 
     expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
   });

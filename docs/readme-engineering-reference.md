@@ -208,7 +208,7 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 | Guard | Value | Role |
 |---|---|---|
 | `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request |
-| `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice with exponential backoff, then surface `model-API-failure` |
+| `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice, then surface `model-API-failure`. The wait is Anthropic's `retry-after` if it sent one, otherwise exponential backoff. The SDK's own retries are off, because they multiplied these |
 | `EXTRACTION_TIMEOUT_MS` | 90,000 | `AbortSignal.timeout`; slow calls fail as `extraction-timeout` |
 | `ABSOLUTE_CEILING_USD` | $1.00 | After the API call, results above this cost are rejected as `cost-budget-exceeded`, even before history is available. |
 | `CAP_MULTIPLIER × rolling median` | 3× | Once `MIN_SAMPLES` extractions are on record, observed costs above 3× the median trigger result rejection. This detects unusually expensive calls after usage is incurred. |

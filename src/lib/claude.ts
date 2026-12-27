@@ -1,4 +1,5 @@
-import Anthropic, { APIError } from "@anthropic-ai/sdk";
+import { setTimeout as sleep } from "node:timers/promises";
+import Anthropic, { APIConnectionError, APIError } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { ExtractionError, type ExtractionErrorCode } from "./errors";
@@ -233,11 +234,15 @@ export function isCreditExhausted(err: unknown): boolean {
   );
 }
 
-function isRetryable(err: unknown): boolean {
+/**
+ * What the SDK would retry by itself. That's switched off, because its three
+ * tries ran inside each of ours.
+ */
+export function isRetryable(err: unknown): boolean {
+  if (err instanceof APIConnectionError) return true;
   if (err instanceof APIError) {
-    if (err.status === 429) return true;
-    if (err.status && err.status >= 500 && err.status < 600) return true;
-    return false;
+    const status = err.status ?? 0;
+    return [408, 409, 429].includes(status) || status >= 500;
   }
   if (err instanceof Error) {
     if (err.name === "AbortError") return false;
@@ -246,8 +251,16 @@ function isRetryable(err: unknown): boolean {
   return false;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export async function waitToRetry(
+  err: unknown,
+  attempt: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const askedFor =
+    err instanceof APIError ? Number(err.headers?.get("retry-after")) * 1000 : 0;
+  const ms = askedFor > 0 ? askedFor : 400 * Math.pow(2, attempt);
+  // An abort ends the wait, and the next try then fails for the same reason.
+  await sleep(ms, undefined, { signal }).catch(() => {});
 }
 
 export type SupportedImageMediaType =
@@ -329,7 +342,7 @@ export async function extractInvoice(
 
   const model = options.model ?? getExtractionModel();
   const logger = options.logger;
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, maxRetries: 0 });
   const timeoutSignal = AbortSignal.timeout(EXTRACTION_TIMEOUT_MS);
   const signal = options.signal
     ? AbortSignal.any([options.signal, timeoutSignal])
@@ -431,7 +444,6 @@ export async function extractInvoice(
       }
 
       if (attempt < EXTRACTION_MAX_RETRIES && isRetryable(err)) {
-        const backoffMs = 400 * Math.pow(2, attempt);
         // Include the error class and (if APIError) the HTTP status so
         // log triage can distinguish rate-limit pressure from upstream 5xx
         // from network blips. The retry policy treats them all the same,
@@ -448,7 +460,7 @@ export async function extractInvoice(
           note: `transient (${errorTag}), retrying`,
           duration_ms: Date.now() - start,
         });
-        await sleep(backoffMs);
+        await waitToRetry(err, attempt, signal);
         continue;
       }
 
