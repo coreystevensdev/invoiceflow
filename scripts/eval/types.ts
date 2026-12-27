@@ -38,7 +38,7 @@ export type FieldScore = {
 export type InvoiceScore = {
   fixture: FixtureMeta;
   fields: FieldScore[];
-  // true when every non-null expected field matched
+  // true when every field matched, blanks included
   overallPass: boolean;
   duration_ms: number;
   cost_usd: number | null;

@@ -8,10 +8,9 @@ export function scoreStringField(
   actual: string | null,
   expected: string | null,
 ): SimpleScore {
-  // null expected means the fixture didn't specify a value for this field.
-  // We don't penalize extracting something when the fixture is silent.
-  if (expected === null) return { match: true };
-  if (actual === null) return { match: false, note: "actual is null" };
+  // An expected null means the invoice prints nothing there, so any answer is
+  // an invented one.
+  if (actual === null || expected === null) return { match: actual === expected };
   return {
     match: actual.trim().toLowerCase() === expected.trim().toLowerCase(),
   };
@@ -57,8 +56,7 @@ export function scoreDateField(
   actual: string | null,
   expected: string | null,
 ): SimpleScore {
-  if (expected === null) return { match: true };
-  if (actual === null) return { match: false, note: "actual is null" };
+  if (actual === null || expected === null) return { match: actual === expected };
   const normActual = normalizeDate(actual);
   const normExpected = normalizeDate(expected);
   if (!normActual || !normExpected) {
@@ -71,8 +69,7 @@ export function scoreNumericField(
   actual: number | null,
   expected: number | null,
 ): SimpleScore {
-  if (expected === null) return { match: true };
-  if (actual === null) return { match: false, note: "actual is null" };
+  if (actual === null || expected === null) return { match: actual === expected };
   return {
     match: Math.abs(actual - expected) <= NUMERIC_TOLERANCE,
     note: Math.abs(actual - expected) > NUMERIC_TOLERANCE

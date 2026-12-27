@@ -26,8 +26,8 @@ describe("scoreStringField", () => {
     expect(scoreStringField(null, "INV-001").match).toBe(false);
   });
 
-  it("passes when expected is null (we don't penalize extracting extra data)", () => {
-    expect(scoreStringField("anything", null).match).toBe(true);
+  it("fails a value the invoice doesn't print", () => {
+    expect(scoreStringField("PO-1", null).match).toBe(false);
   });
 });
 
@@ -44,6 +44,11 @@ describe("scoreDateField", () => {
 
   it("fails on wrong date", () => {
     expect(scoreDateField("2026-04-16", "2026-04-15").match).toBe(false);
+  });
+
+  it("passes a blank date left blank and fails one filled in", () => {
+    expect(scoreDateField(null, null).match).toBe(true);
+    expect(scoreDateField("2026-05-15", null).match).toBe(false);
   });
 });
 
@@ -65,8 +70,8 @@ describe("scoreNumericField", () => {
     expect(scoreNumericField(null, null).match).toBe(true);
   });
 
-  it("passes when expected is null", () => {
-    expect(scoreNumericField(100, null).match).toBe(true);
+  it("fails a number the invoice doesn't print", () => {
+    expect(scoreNumericField(100, null).match).toBe(false);
   });
 });
 

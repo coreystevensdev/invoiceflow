@@ -134,4 +134,37 @@ describe("POST /api/csv", () => {
     expect(rows[1]).toContain("Widget");
     expect(rows[2]).toContain("Gadget");
   });
+
+  it("exports custom fields, by id when the page never sent a name", async () => {
+    const response = await POST(
+      buildRequest({
+        invoices: [
+          fixture({
+            custom_fields: {
+              f1: { ...baseField("AC-4451"), name: "Account number" },
+              f2: baseField(12),
+            },
+          }),
+        ],
+      }),
+    );
+
+    const [header, row] = (await response.text()).split("\r\n");
+    expect(header.endsWith(",flags,Account number,f2")).toBe(true);
+    expect(row.endsWith(",AC-4451,12")).toBe(true);
+  });
+
+  it("refuses more than ten different custom fields, since each adds a cell to every row", async () => {
+    const withFields = (...ids: number[]) =>
+      fixture({
+        custom_fields: Object.fromEntries(ids.map((n) => [`f${n}`, baseField(n)])),
+      });
+    const six = withFields(1, 2, 3, 4, 5, 6);
+
+    const ten = await POST(buildRequest({ invoices: [six, withFields(6, 7, 8, 9, 10)] }));
+    const eleven = await POST(buildRequest({ invoices: [six, withFields(7, 8, 9, 10, 11)] }));
+
+    expect(ten.status).toBe(200);
+    expect(eleven.status).toBe(400);
+  });
 });

@@ -263,4 +263,16 @@ describe("confidenceSummary", () => {
     expect(summary.medium).toBe(0);
     expect(summary.empty).toBe(2);
   });
+
+  it("counts custom fields too, so a shaky one can't hide behind low: 0", () => {
+    const summary = confidenceSummary(
+      makeInvoice({
+        custom_fields: {
+          f1: { value: "AC-4451", confidence: "low", reasoning: "" },
+          f2: { value: null, confidence: "low", reasoning: "" },
+        },
+      }),
+    );
+    expect(summary).toEqual({ high: 8, medium: 0, low: 1, empty: 2 });
+  });
 });

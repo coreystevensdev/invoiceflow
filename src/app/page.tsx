@@ -14,6 +14,7 @@ import type { ExtractionErrorCode } from "@/lib/errors";
 import {
   loadCustomFields,
   saveCustomFields,
+  uploadForm,
   type CustomField,
 } from "@/lib/custom-fields";
 import { ErrorState } from "@/components/error-state";
@@ -116,14 +117,6 @@ export default function Home() {
     setCustomFields(loadCustomFields());
   }, []);
 
-  // Persist on every change. Bypasses the initial mount (length === 0)
-  // unless the user had something previously saved and is now clearing it.
-  // Tracking that edge case isn't worth the ref-based "is-this-the-first-
-  // run" dance; writing [] on first mount is harmless.
-  useEffect(() => {
-    saveCustomFields(customFields);
-  }, [customFields]);
-
   // Hydrate the webhook URL + remember-flag from localStorage on mount. The
   // hydration is keyed on the remember-flag so users who never opted in
   // never see a stale URL on a fresh device. Same SSR-safe pattern as
@@ -190,13 +183,12 @@ export default function Home() {
       setLastFile(file);
       setWebhookStatus(null);
 
-      const form = new FormData();
-      form.append("pdf", file);
-      if (customFields.length > 0) form.append("custom_fields", JSON.stringify(customFields));
-
       let res: Response;
       try {
-        res = await fetch("/api/extract-stream", { method: "POST", body: form });
+        res = await fetch("/api/extract-stream", {
+          method: "POST",
+          body: uploadForm(file, customFields),
+        });
       } catch {
         revokeActivePdfUrl();
         setStatus({ kind: "error", code: "model-API-failure" });
@@ -333,14 +325,9 @@ export default function Home() {
         size: file.size,
       });
       try {
-        const form = new FormData();
-        form.append("pdf", file);
-        if (customFields.length > 0) {
-          form.append("custom_fields", JSON.stringify(customFields));
-        }
         const res = await fetch("/api/extract", {
           method: "POST",
-          body: form,
+          body: uploadForm(file, customFields),
         });
         if (!res.ok) {
           const body: ErrorBody = await res.json().catch(() => ({}));
@@ -761,7 +748,12 @@ export default function Home() {
             <PreviewCard />
             <CustomFieldsManager
               fields={customFields}
-              onChange={setCustomFields}
+              onChange={(fields) => {
+                // Not from an effect: strict mode runs those twice in
+                // development, and the first pass saved [] over the list.
+                setCustomFields(fields);
+                saveCustomFields(fields);
+              }}
             />
           </div>
         )}
