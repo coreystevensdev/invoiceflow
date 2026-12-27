@@ -14,6 +14,7 @@ import type { ExtractionErrorCode } from "@/lib/errors";
 import {
   loadCustomFields,
   saveCustomFields,
+  uploadForm,
   type CustomField,
 } from "@/lib/custom-fields";
 import { ErrorState } from "@/components/error-state";
@@ -182,13 +183,12 @@ export default function Home() {
       setLastFile(file);
       setWebhookStatus(null);
 
-      const form = new FormData();
-      form.append("pdf", file);
-      if (customFields.length > 0) form.append("custom_fields", JSON.stringify(customFields));
-
       let res: Response;
       try {
-        res = await fetch("/api/extract-stream", { method: "POST", body: form });
+        res = await fetch("/api/extract-stream", {
+          method: "POST",
+          body: uploadForm(file, customFields),
+        });
       } catch {
         revokeActivePdfUrl();
         setStatus({ kind: "error", code: "model-API-failure" });
@@ -325,14 +325,9 @@ export default function Home() {
         size: file.size,
       });
       try {
-        const form = new FormData();
-        form.append("pdf", file);
-        if (customFields.length > 0) {
-          form.append("custom_fields", JSON.stringify(customFields));
-        }
         const res = await fetch("/api/extract", {
           method: "POST",
-          body: form,
+          body: uploadForm(file, customFields),
         });
         if (!res.ok) {
           const body: ErrorBody = await res.json().catch(() => ({}));

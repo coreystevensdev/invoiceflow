@@ -85,7 +85,7 @@ function CustomFieldRow({
       </div>
       {hasIssues && (
         <p id={errorId} className="text-xs text-amber-700 dark:text-amber-400">
-          {issues.join("; ")}
+          Left out until fixed: {issues.join("; ")}
         </p>
       )}
     </div>
