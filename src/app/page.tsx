@@ -284,13 +284,13 @@ export default function Home() {
     [customFields, revokeActivePdfUrl],
   );
 
-  // Bulk-upload runner. Drains the file queue with bounded concurrency so we
-  // don't saturate Anthropic's per-IP rate limits or the per-instance extract
-  // quota. Each file's lifecycle (queued → loading → success/error) is
-  // tracked independently in the batch state, so partial failures don't kill
-  // the rest of the batch. The CONCURRENCY constant trades total wall-clock
-  // (lower = serial, slow) against rate-limit pressure (higher = burst, may
-  // trip 429s on large batches).
+  // Bulk-upload runner. Drains the file queue with bounded concurrency because
+  // Anthropic's rate limits are per organization, so one big batch slows down
+  // everybody using this deployment. Each file's lifecycle (queued → loading
+  // → success/error) is tracked independently in the batch state, so partial
+  // failures don't kill the rest of the batch. The CONCURRENCY constant trades
+  // total wall-clock (lower = serial, slow) against rate-limit pressure (higher
+  // = burst, may trip 429s on large batches).
   const runBatch = useCallback(async (files: File[]) => {
     const initial: BatchFile[] = files.map((f) => ({
       kind: "queued",
