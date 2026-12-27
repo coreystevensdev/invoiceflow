@@ -123,7 +123,7 @@ describe("cells that start like a formula", () => {
     expect(csv.split("\r\n")[1].split(",")[1]).toBe(`"\t${name}"`);
   });
 
-  it("leaves negative numbers alone, typed or read as text", () => {
+  it("leaves negative amounts alone, as numbers or as text", () => {
     const csv = toSummaryCsv([
       makeInvoice({
         total: { value: -45.5, confidence: "high", reasoning: "" },
