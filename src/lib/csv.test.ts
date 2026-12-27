@@ -26,6 +26,17 @@ function makeInvoice(
   return { ...base, ...overrides };
 }
 
+// A quote only counts at the start of a cell, as it does in a spreadsheet.
+function readCells(csv: string, separator: string): string[] {
+  const cell = new RegExp(
+    `[${separator}\\r\\n](?:"((?:[^"]|"")*)"?)?([^${separator}\\r\\n]*)`,
+    "g",
+  );
+  return [...`${separator}${csv}`.matchAll(cell)].map(
+    ([, quoted = "", rest]) => quoted.replaceAll('""', '"') + rest,
+  );
+}
+
 describe("toSummaryCsv", () => {
   it("emits header row first", () => {
     const csv = toSummaryCsv([]);
@@ -121,6 +132,46 @@ describe("cells that start like a formula", () => {
       }),
     ]);
     expect(csv.split("\r\n")[1].split(",")[1]).toBe(`"\t${name}"`);
+  });
+
+  // One file each with the text in the first, a middle and the last column.
+  function filesWith(text: string): string[] {
+    const field = { value: text, confidence: "high" as const, reasoning: "" };
+    return [
+      { invoice_number: field },
+      { vendor: { ...field, name: text, address: null } },
+      { custom_fields: { f1: { ...field, name: "Note" } } },
+    ].map((overrides) => toSummaryCsv([makeInvoice(overrides)]));
+  }
+
+  const hidden = [
+    "Acme;=1+1;=2+2",
+    "Acme, Inc;+1+1",
+    "Acme; =1+1",
+    'Acme;"=1+1;x',
+    'Acme;""=1+1',
+    'Acme\n" @SUM(A1)',
+    "Acme\r-1+1",
+  ];
+
+  it.each(hidden)("keeps %j as text where semicolons split cells", (text) => {
+    const formulas = filesWith(text).map((csv) =>
+      readCells(csv, ";").filter((cell) => /^ *[=+@-]/.test(cell)),
+    );
+    expect(formulas).toEqual([[], [], []]);
+  });
+
+  it.each(hidden)("keeps %j in one cell where commas do", (text) => {
+    const cells = filesWith(text).flatMap((csv) => readCells(csv, ","));
+    expect(
+      cells.filter((cell) => cell.replaceAll("\t", "") === text),
+    ).toHaveLength(3);
+  });
+
+  it("leaves a semicolon alone when no formula follows it", () => {
+    const text = 'Acme; Sons "Ltd"';
+    const cells = filesWith(text).flatMap((csv) => readCells(csv, ","));
+    expect(cells.filter((cell) => cell === text)).toHaveLength(3);
   });
 
   it("leaves negative amounts alone, as numbers or as text", () => {

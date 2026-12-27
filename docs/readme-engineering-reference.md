@@ -152,7 +152,7 @@ Keyboard navigation, `aria-live` status updates during extraction, icon and text
 
 ### Universal CSV schema
 
-One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake. Custom fields become extra columns at the end, headed with the name the user typed. Text that starts with `=`, `+`, `-` or `@` gets a tab in front unless it's a plain number. A spreadsheet would run it as a formula otherwise, and whoever sent the invoice chose that text.
+One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake. Custom fields become extra columns at the end, headed with the name the user typed. Text that starts with `=`, `+`, `-` or `@` gets a tab in front unless it's a plain number. A spreadsheet would run it as a formula otherwise, and whoever sent the invoice chose that text. The same goes for text after a semicolon or a line break inside a cell, even behind a quote or a space. Excel starts a new cell there in countries that write decimals with a comma, and the quotes around the text don't stop it.
 
 ### Prompt caching
 

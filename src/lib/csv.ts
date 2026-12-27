@@ -9,8 +9,12 @@ function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   let s = String(value);
   // A spreadsheet runs a cell that starts like this as a formula, and the text
-  // came off somebody else's invoice. The tab keeps it text.
-  if (/^[=+\-@]/.test(s) && Number.isNaN(Number(s))) s = `\t${s}`;
+  // came off somebody else's invoice. The tab keeps it text. Where the decimal
+  // mark is a comma, Excel also starts a cell after a semicolon, and some
+  // readers drop a quote or a space in front of the formula.
+  if (Number.isNaN(Number(s))) {
+    s = s.replace(/(^|[;\r\n])(?=[" ]*[=+\-@])/g, "$1\t");
+  }
   if (/[",\r\n]/.test(s) || s.trim() !== s) {
     return `"${s.replace(/"/g, '""')}"`;
   }
