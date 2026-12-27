@@ -29,13 +29,15 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   const total = invoice.total.value;
   const billDate = invoice.bill_date.value;
   const dueDate = invoice.due_date.value;
+  const money = (n: number) =>
+    `${invoice.currency.value ?? ""} ${n.toFixed(2)}`.trim();
 
   if (subtotal !== null && tax !== null && total !== null) {
     const computed = round2(subtotal + tax);
     if (Math.abs(computed - total) > MONEY_TOLERANCE) {
       flags.push({
         severity: "error",
-        message: `Math doesn't add up: subtotal ($${subtotal.toFixed(2)}) + tax ($${tax.toFixed(2)}) = $${computed.toFixed(2)}, but total is $${total.toFixed(2)}.`,
+        message: `Math doesn't add up: subtotal (${money(subtotal)}) + tax (${money(tax)}) = ${money(computed)}, but total is ${money(total)}.`,
       });
     }
   }
@@ -48,7 +50,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
     if (Math.abs(lineSumRounded - subtotal) > MONEY_TOLERANCE) {
       flags.push({
         severity: "warning",
-        message: `Line items sum to $${lineSumRounded.toFixed(2)}, but subtotal is $${subtotal.toFixed(2)}.`,
+        message: `Line items sum to ${money(lineSumRounded)}, but subtotal is ${money(subtotal)}.`,
       });
     }
   }
@@ -56,7 +58,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   if (total !== null && total <= 0) {
     flags.push({
       severity: "warning",
-      message: `Total is $${total.toFixed(2)}, expected a positive value.`,
+      message: `Total is ${money(total)}, expected a positive value.`,
     });
   }
 

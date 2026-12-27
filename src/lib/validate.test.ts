@@ -76,6 +76,23 @@ describe("deterministicFlags", () => {
     );
   });
 
+  it.each([
+    ["EUR", "EUR "],
+    [null, ""],
+  ])("writes amounts in the invoice's own currency (%s)", (currency, prefix) => {
+    const invoice = makeInvoice({
+      currency: { value: currency, confidence: "high", reasoning: "" },
+      total: { value: -5, confidence: "high", reasoning: "" },
+      line_items: [{ description: "Widget", quantity: 1, unit_price: 90, amount: 90 }],
+    });
+
+    expect(deterministicFlags(invoice).map((f) => f.message)).toEqual([
+      `Math doesn't add up: subtotal (${prefix}100.00) + tax (${prefix}8.00) = ${prefix}108.00, but total is ${prefix}-5.00.`,
+      `Line items sum to ${prefix}90.00, but subtotal is ${prefix}100.00.`,
+      `Total is ${prefix}-5.00, expected a positive value.`,
+    ]);
+  });
+
   it("flags due date before bill date as an error", () => {
     const invoice = makeInvoice({
       bill_date: { value: "2026-04-30", confidence: "high", reasoning: "" },
@@ -193,7 +210,7 @@ describe("mergeFlags drops model flags for conditions the code owns", () => {
   // these. The deterministic message and the model message describe the same
   // finding in different words, so the old exact-string dedupe kept both.
   const detLineItems: ExtractionFlag = {
-    message: "Line items sum to $593.60, but subtotal is $641.60.",
+    message: "Line items sum to USD 593.60, but subtotal is USD 641.60.",
     severity: "warning",
   };
   const modelLineItems: ExtractionFlag = {
