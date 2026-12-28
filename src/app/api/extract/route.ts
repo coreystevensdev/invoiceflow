@@ -26,6 +26,8 @@ import {
   exceedsMonthlyBudget,
   getModelPricing,
   getMonthlyCumulativeUsd,
+  medianCost,
+  recordMonthlyCost,
 } from "@/lib/cost";
 import {
   CustomFieldsArraySchema,
@@ -244,13 +246,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     try {
       parsedRaw = JSON.parse(customFieldsRaw);
     } catch {
-      return respond("non-PDF", {
+      return respond("invalid-custom-fields", {
         message: "Malformed custom_fields field; expected JSON array.",
       });
     }
     const parseResult = CustomFieldsArraySchema.safeParse(parsedRaw);
     if (!parseResult.success) {
-      return respond("non-PDF", {
+      return respond("invalid-custom-fields", {
         message: "Invalid custom_fields shape.",
         detected: { issues: parseResult.error.format() },
       });
@@ -350,7 +352,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         : pdfVisionFallback
           ? { kind: "pdf", data: bytes }
           : { kind: "text", text: pdfText ?? "" },
-      { logger, customFields },
+      { logger, customFields, signal: request.signal },
     );
     const modelFlags = extraction.invoice.flags;
     const detFlags = deterministicFlags(extraction.invoice);
@@ -390,6 +392,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       headers: { "X-Correlation-Id": correlationId },
     });
   } catch (err) {
+    if (request.signal.aborted) {
+      // A cancelled call reports no usage, so it's counted at the usual price.
+      recordMonthlyCost(medianCost() ?? 0);
+      logger.info({
+        route: "extract",
+        category: "client-disconnected",
+        http_status: 499,
+        duration_ms: Date.now() - start,
+      });
+      return new NextResponse(null, { status: 499 });
+    }
     if (err instanceof ExtractionError) {
       return respond(err.code, { detected: err.detected, message: err.message });
     }

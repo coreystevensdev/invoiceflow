@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InvoiceExtraction, ExtractionFlag } from "./claude";
 import {
   confidenceSummary,
@@ -76,6 +76,23 @@ describe("deterministicFlags", () => {
     );
   });
 
+  it.each([
+    ["EUR", "EUR "],
+    [null, ""],
+  ])("writes amounts in the invoice's own currency (%s)", (currency, prefix) => {
+    const invoice = makeInvoice({
+      currency: { value: currency, confidence: "high", reasoning: "" },
+      total: { value: -5, confidence: "high", reasoning: "" },
+      line_items: [{ description: "Widget", quantity: 1, unit_price: 90, amount: 90 }],
+    });
+
+    expect(deterministicFlags(invoice).map((f) => f.message)).toEqual([
+      `Math doesn't add up: subtotal (${prefix}100.00) + tax (${prefix}8.00) = ${prefix}108.00, but total is ${prefix}-5.00.`,
+      `Line items sum to ${prefix}90.00, but subtotal is ${prefix}100.00.`,
+      `Total is ${prefix}-5.00, expected a positive value.`,
+    ]);
+  });
+
   it("flags due date before bill date as an error", () => {
     const invoice = makeInvoice({
       bill_date: { value: "2026-04-30", confidence: "high", reasoning: "" },
@@ -106,6 +123,42 @@ describe("deterministicFlags", () => {
     });
     const flags = deterministicFlags(invoice);
     expect(flags.some((f) => f.message.includes("Vendor"))).toBe(true);
+  });
+});
+
+describe("bill dates on either side of UTC", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const billed = (date: string, flags: ExtractionFlag[] = []) =>
+    makeInvoice({
+      bill_date: { value: date, confidence: "high", reasoning: "" },
+      due_date: { value: null, confidence: "low", reasoning: "" },
+      flags,
+    });
+
+  it.each([
+    ["Asia/Tokyo", "2026-12-27T23:00:00Z", "2026-12-28", "2026-12-29"],
+    ["America/New_York", "2026-12-28T01:00:00Z", "2026-12-27", "2026-12-28"],
+    ["UTC", "2026-12-28T12:00:00Z", "2026-12-28", "2026-12-29"],
+  ])("flags tomorrow but not today in %s", (zone, now, today, tomorrow) => {
+    vi.stubEnv("TZ", zone);
+    vi.setSystemTime(now);
+
+    expect(deterministicFlags(billed(today))).toEqual([]);
+    expect(deterministicFlags(billed(tomorrow))).toHaveLength(1);
+  });
+
+  it("drops the warning of a server that is still on yesterday's date", () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    vi.setSystemTime("2026-12-27T23:00:00Z");
+    const invoice = billed("2026-12-28", [
+      { severity: "warning", message: "Bill date (2026-12-28) is in the future." },
+    ]);
+
+    expect(mergeFlags(invoice.flags, deterministicFlags(invoice))).toEqual([]);
   });
 });
 
@@ -157,7 +210,7 @@ describe("mergeFlags drops model flags for conditions the code owns", () => {
   // these. The deterministic message and the model message describe the same
   // finding in different words, so the old exact-string dedupe kept both.
   const detLineItems: ExtractionFlag = {
-    message: "Line items sum to $593.60, but subtotal is $641.60.",
+    message: "Line items sum to USD 593.60, but subtotal is USD 641.60.",
     severity: "warning",
   };
   const modelLineItems: ExtractionFlag = {

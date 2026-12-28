@@ -168,7 +168,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       parsedRaw = JSON.parse(customFieldsRaw);
     } catch {
       const { body, status, headers } = toErrorResponse({
-        code: "non-PDF",
+        code: "invalid-custom-fields",
         correlationId,
         messageOverride: "Malformed custom_fields field; expected JSON array.",
       });
@@ -177,7 +177,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const parseResult = CustomFieldsArraySchema.safeParse(parsedRaw);
     if (!parseResult.success) {
       const { body, status, headers } = toErrorResponse({
-        code: "non-PDF",
+        code: "invalid-custom-fields",
         correlationId,
         messageOverride: "Invalid custom_fields shape.",
       });

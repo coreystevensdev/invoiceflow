@@ -74,6 +74,7 @@ async function runOne(fixture: Fixture): Promise<InvoiceScore> {
       overallPass,
       duration_ms: Date.now() - start,
       cost_usd: extraction.cost_usd,
+      answer: extraction.invoice,
     };
   } catch (err) {
     return {

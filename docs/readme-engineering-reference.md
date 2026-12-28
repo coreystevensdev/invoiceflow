@@ -59,7 +59,7 @@ src/
 │   ├── api/webhook/route.ts          Invoice JSON to POST at a user URL
 │   └── schema.jsonld/route.ts        SoftwareApplication structured data
 ├── components/
-│   ├── error-state.tsx               ErrorState for all 11 error categories
+│   ├── error-state.tsx               ErrorState for all 13 error categories
 │   ├── pdf-preview.tsx               Canvas-rendered PDF + bbox highlight overlay
 │   ├── pdfjs-dist-webpack.d.ts       Types for the legacy canvas build
 │   ├── extraction-status.tsx         Per-field progress during streaming
@@ -136,7 +136,7 @@ No application database, authentication or stored invoice history. This describe
 
 ### Typed error taxonomy
 
-Eleven error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `not-an-invoice`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
+Thirteen error codes (`corrupt-PDF`, `oversized-PDF`, `non-PDF`, `invalid-custom-fields`, `not-an-invoice`, `invoice-too-long`, `model-API-failure`, `model-credits-exhausted`, `rate-limited`, `extraction-timeout`, `cost-budget-exceeded`, `monthly-budget-exhausted`, `pdf-reader-unavailable`) each map to a user-readable title, cause, and next-step copy via the shared `ErrorState` component. Raw 5xx responses never reach the client. Adding a new error path is a `Record<...>`-typed change that won't compile if you forget any of the three places it has to be wired.
 
 ### Strict nonce-based CSP
 
@@ -152,7 +152,7 @@ Keyboard navigation, `aria-live` status updates during extraction, icon and text
 
 ### Universal CSV schema
 
-One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake. Custom fields become extra columns at the end, headed with the name the user typed. Text that starts with `=`, `+`, `-` or `@` gets a tab in front unless it's a plain number. A spreadsheet would run it as a formula otherwise, and whoever sent the invoice chose that text.
+One schema, two row shapes: summary gives one row per invoice, line-items repeats the invoice columns across one row per item. RFC 4180 quoting, CRLF line endings, ISO-8601 dates, numeric money, and UTF-8 with a byte-order mark, because Excel on Windows reads a mark-less UTF-8 file as Windows-1252 and turns an accented vendor name into mojibake. Custom fields become extra columns at the end, headed with the name the user typed. Text that starts with `=`, `+`, `-` or `@` gets a tab in front unless it's a plain number. A spreadsheet would run it as a formula otherwise, and whoever sent the invoice chose that text. The same goes for text after a semicolon or a line break inside a cell, even behind a quote or a space. Excel starts a new cell there in countries that write decimals with a comma, and the quotes around the text don't stop it.
 
 ### Prompt caching
 
@@ -207,8 +207,8 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 
 | Guard | Value | Role |
 |---|---|---|
-| `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request |
-| `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice with exponential backoff, then surface `model-API-failure` |
+| `EXTRACTION_MAX_TOKENS` | 4096 | Hard cap on output tokens per request. A reply that reaches it is cut off and fails as `invoice-too-long` |
+| `EXTRACTION_MAX_RETRIES` | 2 | Transient failures retry twice, then surface `model-API-failure`. The wait is Anthropic's `retry-after` if it sent one, otherwise exponential backoff. The SDK's own retries are off, because they multiplied these |
 | `EXTRACTION_TIMEOUT_MS` | 90,000 | `AbortSignal.timeout`; slow calls fail as `extraction-timeout` |
 | `ABSOLUTE_CEILING_USD` | $1.00 | After the API call, results above this cost are rejected as `cost-budget-exceeded`, even before history is available. |
 | `CAP_MULTIPLIER × rolling median` | 3× | Once `MIN_SAMPLES` extractions are on record, observed costs above 3× the median trigger result rejection. This detects unusually expensive calls after usage is incurred. |
@@ -216,7 +216,7 @@ Defined in `src/lib/claude.ts` and `src/lib/cost.ts`:
 
 `cost_usd` prices cache writes at 1.25× and cache reads at 0.1× the input rate, the same way Anthropic bills them. Counting only uncached `input_tokens` would subtract the cached prefix from every request, and since that prefix is the same for all of them, dropping it inflates the ratio between two ordinary invoices. The median layer compares ratios, so it would abort real extractions while believing it had caught an anomaly.
 
-Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Every reply that arrives counts toward the month, including one that was cut off or didn't fit the schema, because Anthropic bills for those too. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
+Extraction logs include available usage, retry and document-size metadata, correlated by request ID. Every reply that arrives counts toward the month, including one that was cut off or didn't fit the schema, because Anthropic bills for those too. When someone leaves during a one-shot extraction the call is cancelled, and since that reports no usage it counts at the median cost. Monthly checks are instance-local and do not reserve funds; neither cost check guarantees a hard global spending ceiling.
 
 ## Extraction accuracy
 
@@ -280,7 +280,7 @@ npx vercel --prod   # production
 
 AI-assisted development was used. The one-shot schema boundary, final streaming validation, typed error mapping, and webhook SSRF safeguards are implemented in the linked source files. The schema order regression is guarded by [a unit test](../src/lib/claude-schema-order.test.ts); the fixture-specific experiment above is the evidence for the ordering choice.
 
-The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is configured for Mondays at 09:30 UTC and manual dispatch. It checks for an API key, generates fixtures, runs the paid evaluation and uploads results. It opens an issue when three or more executed fixtures fail. This operational threshold is a monitoring heuristic, not a statistical guarantee. Current secret availability and future runs are not guaranteed.
+The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is configured for Mondays at 09:30 UTC and manual dispatch. It checks for an API key, generates fixtures, runs the paid evaluation and uploads the tables along with every answer the model gave, so a new scoring rule can be tried on an old run. It opens an issue when three or more executed fixtures fail. This operational threshold is a monitoring heuristic, not a statistical guarantee. Current secret availability and future runs are not guaranteed.
 
 ## Known limitations
 
@@ -291,6 +291,6 @@ The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is config
 - **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
 - **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
 - **CSV uses a generic schema.** The columns use app-specific names (`invoice_number`, `vendor_name`); third-party accounting imports have not been tested and may require mapping. Summary and line-item formats differ by row granularity.
-- **Unit and integration tests cover library and route handlers.** Seventeen Vitest files totalling 214 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (21), `claude-stream.ts` (28), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (20), `custom-fields.ts` (9), `errors.ts` (9), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 12, `csv` 8, `extract` 3, `extract-stream` 3), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
-- **Line coverage is 79.72% and branch coverage 60.74%**, measured 2026-12-26 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. More than half of the uncovered lines are in the two extraction routes, whose tests stop before Claude is called. The retry, timeout and budget branches around the Claude calls have no test either. CI enforces thresholds of 79% lines, 60% branches, 78% statements and 87% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 42.61% of lines and 31.44% of branches, because no test loads the page or its components.
+- **Unit and integration tests cover library and route handlers.** Seventeen Vitest files totalling 253 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (27), `claude-stream.ts` (40), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (35), `custom-fields.ts` (9), `errors.ts` (10), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 12, `csv` 8, `extract` 6, `extract-stream` 5), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
+- **Line coverage is 84.73% and branch coverage 66.13%**, measured 2026-12-27 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. About two thirds of the uncovered lines are in the two extraction routes, whose tests never get an answer back from Claude. The cap on what one extraction may cost has no test either. CI enforces thresholds of 84% lines, 65% branches, 83% statements and 90% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 45.65% of lines and 34.36% of branches, because no test loads the page or its components.
 - **The several-files list doesn't show custom fields.** Each row there is a file name, vendor and total. The answers are in the CSV. On the single-file page they appear when the reply finishes, not one by one like the standard fields.

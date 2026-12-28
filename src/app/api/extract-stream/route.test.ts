@@ -58,3 +58,22 @@ describe("POST /api/extract-stream pricing pre-check", () => {
     expect(response.headers.get("Content-Type")).toBe("text/event-stream");
   });
 });
+
+describe("POST /api/extract-stream custom fields", () => {
+  it.each([
+    ["isn't JSON", "account number"],
+    [
+      "has a field with no name",
+      JSON.stringify([{ id: "a", name: "", type: "string", description: "Account number" }]),
+    ],
+  ])("blames the list and not the file when it %s", async (_why, list) => {
+    const formData = new FormData();
+    formData.append("pdf", new File(["%PDF-"], "invoice.pdf", { type: "application/pdf" }));
+    formData.append("custom_fields", list);
+
+    const response = await POST(buildRequest(formData));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "invalid-custom-fields" });
+  });
+});
