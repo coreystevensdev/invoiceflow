@@ -425,14 +425,25 @@ export default function Home() {
       });
   }, [status.kind]);
 
-  // Window-level drag-and-drop. The dropzone itself already accepts drops,
-  // but a window-level listener lets the user drop a file anywhere on the
-  // page and still kick off extraction. Only fires for actual file drags
-  // (dataTransfer.types.includes("Files")) so editing text or dragging a
-  // link doesn't trip the dropzone visual. The dragleave handler resets
-  // the highlight only when the cursor leaves the window entirely
-  // (relatedTarget === null), otherwise moving between elements would
-  // flicker the dropzone state.
+  // Dropzone is "busy" during single-file extraction OR while a batch still
+  // has queued/loading files. Once every batch file is success-or-error,
+  // the dropzone becomes interactive again so the user can run another batch.
+  const dropzoneBusy =
+    status.kind === "loading" ||
+    status.kind === "streaming" ||
+    (status.kind === "batch" &&
+      status.files.some(
+        (f) => f.kind === "queued" || f.kind === "loading",
+      ));
+
+  // Window-level drag-and-drop, so a file can land anywhere on the page. The
+  // dropzone has no drop handler of its own, because a drop there bubbles up to
+  // this one and the file would be sent, and paid for, twice. Only fires for
+  // actual file drags (dataTransfer.types.includes("Files")) so editing text or
+  // dragging a link doesn't trip the dropzone visual. The dragleave handler
+  // resets the highlight only when the cursor leaves the window entirely
+  // (relatedTarget === null), otherwise moving between elements would flicker
+  // the dropzone state.
   useEffect(() => {
     const isFileDrag = (e: DragEvent) =>
       Boolean(e.dataTransfer?.types && e.dataTransfer.types.includes("Files"));
@@ -454,7 +465,7 @@ export default function Home() {
       e.preventDefault();
       setIsDragging(false);
       const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
-      if (files.length > 0) dispatchFiles(files);
+      if (!dropzoneBusy) dispatchFiles(files);
     };
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
@@ -466,16 +477,7 @@ export default function Home() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onWindowDrop);
     };
-  }, [dispatchFiles]);
-
-  const onDrop = useCallback(
-    (e: React.DragEvent<HTMLLabelElement>) => {
-      e.preventDefault();
-      setIsDragging(false);
-      dispatchFiles(Array.from(e.dataTransfer.files));
-    },
-    [dispatchFiles],
-  );
+  }, [dispatchFiles, dropzoneBusy]);
 
   const onChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -595,16 +597,6 @@ export default function Home() {
     [webhookUrl, webhookFiring],
   );
 
-  // Dropzone is "busy" during single-file extraction OR while a batch still
-  // has queued/loading files. Once every batch file is success-or-error,
-  // the dropzone becomes interactive again so the user can run another batch.
-  const dropzoneBusy =
-    status.kind === "loading" ||
-    status.kind === "streaming" ||
-    (status.kind === "batch" &&
-      status.files.some(
-        (f) => f.kind === "queued" || f.kind === "loading",
-      ));
   const batchInProgress = status.kind === "batch" && dropzoneBusy;
   const batchSummary =
     status.kind === "batch"
@@ -646,24 +638,6 @@ export default function Home() {
             onKeyDown={(e) => {
               if (dropzoneBusy) return;
               onDropzoneKey(e);
-            }}
-            onDragEnter={(e) => {
-              e.preventDefault();
-              if (dropzoneBusy) return;
-              setIsDragging(true);
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (dropzoneBusy) return;
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              if (dropzoneBusy) {
-                e.preventDefault();
-                return;
-              }
-              onDrop(e);
             }}
             onClick={(e) => {
               if (dropzoneBusy) e.preventDefault();
