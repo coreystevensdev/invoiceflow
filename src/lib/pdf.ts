@@ -74,7 +74,8 @@ export async function parsePdf(bytes: Buffer): Promise<PdfTextResult> {
   try {
     const result = await parser.getText();
     const text = result.text;
-    if (!text || text.trim().length === 0) {
+    // pdf-parse ends every page with "-- 1 of 1 --", so `text` has something in it even for a scan.
+    if (result.pages.every((page) => !page.text.trim())) {
       throw new PdfParseError(
         "This PDF contains no extractable text. It may be an image-only scan, try OCR first, or use a PDF with selectable text.",
         "image_only",

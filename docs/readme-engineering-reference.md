@@ -81,7 +81,7 @@ src/
 │   ├── log.ts                        Structured correlation-ID logger (allowlist)
 │   ├── cost.ts                       Rolling-median cost ceiling
 │   ├── rate-limit.ts                 Sliding-window limiter
-│   ├── limits.ts                     Size and page ceilings in one place
+│   ├── limits.ts                     Upload size limits, for the page and both routes
 │   ├── ssrf-guard.ts                 Blocks webhook URLs pointing at private ranges
 │   ├── custom-fields.ts              Runtime field definitions to schema
 │   └── site.ts                       Canonical URL helper
@@ -274,7 +274,7 @@ npx vercel          # preview
 npx vercel --prod   # production
 ```
 
-`ANTHROPIC_API_KEY` is required. `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL` and `MONTHLY_BUDGET_USD` (default 25 per instance) are optional, and `.env.example` describes each one. PDFs are capped at 25 MB and images at 3.5 MB, set by `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
+`ANTHROPIC_API_KEY` is required. `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL` and `MONTHLY_BUDGET_USD` (default 25 per instance) are optional, and `.env.example` describes each one. PDFs are capped at 4 MB, because Vercel refuses a request over 4.5 MB before this code runs, and images at 3.5 MB. `src/lib/limits.ts` sets both.
 
 ## Verification and ongoing evaluation
 
@@ -291,6 +291,6 @@ The [weekly evaluation workflow](../.github/workflows/weekly-eval.yml) is config
 - **JSON-LD served at `/schema.jsonld`, not inline.** Google prefers inline `<script type="application/ld+json">`; linked structured data is best-effort across crawlers.
 - **The corpus fingerprint hashes `expected.json` only, so it cannot see a fixture that stops running.** That is the right choice for catching ground-truth drift and it is blind to the other failure: `001-sample` was skipped for a missing PDF for ten days while the fingerprint matched and both drift guards stayed green. The generator copies it into place now, but nothing asserts the number of fixtures scored against the number on disk.
 - **CSV uses a generic schema.** The columns use app-specific names (`invoice_number`, `vendor_name`); third-party accounting imports have not been tested and may require mapping. Summary and line-item formats differ by row granularity.
-- **Unit and integration tests cover library and route handlers.** Seventeen Vitest files totalling 253 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (27), `claude-stream.ts` (40), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (35), `custom-fields.ts` (9), `errors.ts` (10), `rate-limit.ts` (9), `pdf.ts` (8), `proxy.ts` (4), and all four route handlers (`webhook` 12, `csv` 8, `extract` 6, `extract-stream` 5), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
-- **Line coverage is 84.73% and branch coverage 66.13%**, measured 2026-12-27 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. About two thirds of the uncovered lines are in the two extraction routes, whose tests never get an answer back from Claude. The cap on what one extraction may cost has no test either. CI enforces thresholds of 84% lines, 65% branches, 83% statements and 90% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 45.65% of lines and 34.36% of branches, because no test loads the page or its components.
+- **Unit and integration tests cover library and route handlers.** Eighteen Vitest files totalling 261 tests, every one under `src/` or `scripts/`: `cost.ts` (38), `validate.ts` (27), `claude-stream.ts` (40), `ssrf-guard.ts` (13), the eval scorer (16), `csv.ts` (35), `custom-fields.ts` (9), `errors.ts` (10), `rate-limit.ts` (9), `pdf.ts` (10), `limits.ts` (4), `proxy.ts` (4), and all four route handlers (`webhook` 12, `csv` 8, `extract` 7, `extract-stream` 6), plus the schema key-order guard (4) and the credit-exhaustion classifier (9). No end-to-end coverage of the upload flow: Playwright is a devDependency and no spec files exist.
+- **Line coverage is 85.46% and branch coverage 67.88%**, measured 2026-12-27 and enforced as a ratchet in `vitest.config.ts`, so a real drop fails CI while instrumentation variance does not. About two thirds of the uncovered lines are in the two extraction routes, whose tests never get an answer back from Claude. The cap on what one extraction may cost has no test either. CI enforces thresholds of 85% lines, 67% branches, 84% statements and 90% functions. Those figures only count files a test loads. Counting every file under `src/`, coverage is 45.65% of lines and 34.36% of branches, because no test loads the page or its components.
 - **The several-files list doesn't show custom fields.** Each row there is a file name, vendor and total. The answers are in the CSV. On the single-file page they appear when the reply finishes, not one by one like the standard fields.

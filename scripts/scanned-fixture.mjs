@@ -12,7 +12,7 @@
 import { chromium } from "playwright";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import pdfParse from "pdf-parse";
+import { PDFParse } from "pdf-parse";
 
 const FIXTURE_DIR = join(process.cwd(), "_fixtures");
 const OUT = join(FIXTURE_DIR, "scanned-invoice.pdf");
@@ -135,8 +135,10 @@ async function main() {
     // Verify the produced PDF actually returns empty text. If pdf-parse
     // can extract any text, the fixture won't trigger the OCR fallback
     // and will silently fall through to the digital-PDF code path.
-    const parsed = await pdfParse(pdfBuffer);
-    const extracted = parsed.text.trim();
+    const parser = new PDFParse({ data: pdfBuffer });
+    const { pages } = await parser.getText();
+    await parser.destroy();
+    const extracted = pages.map((page) => page.text).join("").trim();
     if (extracted.length > 0) {
       console.error(
         `[scanned-fixture] FAIL: pdf-parse returned ${extracted.length} chars of text, ` +
@@ -146,7 +148,7 @@ async function main() {
       process.exit(1);
     }
     console.log(
-      `[scanned-fixture] wrote ${OUT} (${pdfBuffer.byteLength} bytes, ${parsed.numpages} page${parsed.numpages === 1 ? "" : "s"}); ` +
+      `[scanned-fixture] wrote ${OUT} (${pdfBuffer.byteLength} bytes, ${pages.length} page${pages.length === 1 ? "" : "s"}); ` +
         `pdf-parse text empty: ✓`,
     );
   } finally {
