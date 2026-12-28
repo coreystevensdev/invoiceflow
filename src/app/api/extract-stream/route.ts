@@ -5,7 +5,7 @@ import {
   type SupportedImageMediaType,
 } from "@/lib/claude";
 import { extractInvoiceStream } from "@/lib/claude-stream";
-import { parsePdf, PdfParseError } from "@/lib/pdf";
+import { mapPdfError, parsePdf, PdfParseError } from "@/lib/pdf";
 import { looksLikePdf, maxUploadBytes } from "@/lib/limits";
 import { confidenceSummary, deterministicFlags, mergeFlags } from "@/lib/validate";
 import { toErrorResponse, type ExtractionErrorCode } from "@/lib/errors";
@@ -79,17 +79,41 @@ export async function POST(request: NextRequest): Promise<Response> {
   const start = Date.now();
   const encoder = new TextEncoder();
 
+  const respond = (
+    code: ExtractionErrorCode,
+    opts: {
+      detected?: Record<string, unknown>;
+      message?: string;
+      retryAfterSeconds?: number;
+    } = {},
+  ) => {
+    const { body, status, headers } = toErrorResponse({
+      code,
+      correlationId,
+      detected: opts.detected,
+      messageOverride: opts.message,
+      retryAfterSeconds: opts.retryAfterSeconds,
+    });
+    logger.warn({
+      route: "extract-stream",
+      category: code,
+      http_status: status,
+      duration_ms: Date.now() - start,
+      ...(code === "monthly-budget-exhausted"
+        ? { monthly_cost_usd: getMonthlyCumulativeUsd() }
+        : {}),
+    });
+    return Response.json(body, { status, headers });
+  };
+
   // Pre-validation guards return non-streaming JSON errors so the client
   // can check response.ok before attempting to read the SSE stream body.
   const ip = clientIpFrom(request.headers);
   const limit = extractLimit(ip);
   if (!limit.ok) {
-    const { body, status, headers } = toErrorResponse({
-      code: "rate-limited",
-      correlationId,
+    return respond("rate-limited", {
       retryAfterSeconds: limit.retryAfterSeconds,
     });
-    return Response.json(body, { status, headers });
   }
 
   const isMonthlyExhausted = exceedsMonthlyBudget();
@@ -102,16 +126,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     });
   }
   if (isMonthlyExhausted) {
-    logger.warn({
-      route: "extract-stream",
-      category: "monthly-budget-exhausted",
-      monthly_cost_usd: getMonthlyCumulativeUsd(),
-    });
-    const { body, status, headers } = toErrorResponse({
-      code: "monthly-budget-exhausted",
-      correlationId,
-    });
-    return Response.json(body, { status, headers });
+    return respond("monthly-budget-exhausted");
   }
 
   const configuredModel = getExtractionModel();
@@ -132,32 +147,23 @@ export async function POST(request: NextRequest): Promise<Response> {
       duration_ms: Date.now() - start,
       note: `pricing not configured for model ${JSON.stringify(configuredModel)}`,
     });
-    const { body, status, headers } = toErrorResponse({
-      code: "model-API-failure",
-      correlationId,
-      messageOverride: `Pricing is not configured for model "${configuredModel}". Set CLAUDE_MODEL to a supported model or extend MODEL_PRICING_USD.`,
+    return respond("model-API-failure", {
+      message: `Pricing is not configured for model "${configuredModel}". Set CLAUDE_MODEL to a supported model or extend MODEL_PRICING_USD.`,
     });
-    return Response.json(body, { status, headers });
   }
 
   const formData = await request.formData().catch(() => null);
   if (!formData) {
-    const { body, status, headers } = toErrorResponse({
-      code: "non-PDF",
-      correlationId,
-      messageOverride: "Invalid multipart/form-data body.",
+    return respond("non-PDF", {
+      message: "Invalid multipart/form-data body.",
     });
-    return Response.json(body, { status, headers });
   }
 
   const file = formData.get("pdf");
   if (!(file instanceof File)) {
-    const { body, status, headers } = toErrorResponse({
-      code: "non-PDF",
-      correlationId,
-      messageOverride: "Missing 'pdf' file field.",
+    return respond("non-PDF", {
+      message: "Missing 'pdf' file field.",
     });
-    return Response.json(body, { status, headers });
   }
 
   let customFields: CustomField[] = [];
@@ -167,21 +173,15 @@ export async function POST(request: NextRequest): Promise<Response> {
     try {
       parsedRaw = JSON.parse(customFieldsRaw);
     } catch {
-      const { body, status, headers } = toErrorResponse({
-        code: "invalid-custom-fields",
-        correlationId,
-        messageOverride: "Malformed custom_fields field; expected JSON array.",
+      return respond("invalid-custom-fields", {
+        message: "Malformed custom_fields field; expected JSON array.",
       });
-      return Response.json(body, { status, headers });
     }
     const parseResult = CustomFieldsArraySchema.safeParse(parsedRaw);
     if (!parseResult.success) {
-      const { body, status, headers } = toErrorResponse({
-        code: "invalid-custom-fields",
-        correlationId,
-        messageOverride: "Invalid custom_fields shape.",
+      return respond("invalid-custom-fields", {
+        message: "Invalid custom_fields shape.",
       });
-      return Response.json(body, { status, headers });
     }
     customFields = parseResult.data;
   }
@@ -191,33 +191,37 @@ export async function POST(request: NextRequest): Promise<Response> {
   const imageMime = looksLikePdf(file) ? null : detectImageMime(declaredMime, bytes);
 
   if (!looksLikePdf(file) && !imageMime) {
-    const { body, status, headers } = toErrorResponse({
-      code: "non-PDF",
-      correlationId,
+    return respond("non-PDF", {
       detected: { mime: declaredMime || "unknown", size_bytes: file.size },
     });
-    return Response.json(body, { status, headers });
   }
 
   const sizeCap = maxUploadBytes(file);
   if (file.size > sizeCap) {
-    const { body, status, headers } = toErrorResponse({
-      code: "oversized-PDF",
-      correlationId,
+    return respond("oversized-PDF", {
       detected: {
         size_bytes: file.size,
         mime: imageMime ?? declaredMime ?? "unknown",
         cap_bytes: sizeCap,
       },
     });
-    return Response.json(body, { status, headers });
   }
 
   // All sync validation passed. Stream SSE events for the remainder.
+  const visitorLeft = new AbortController();
   const stream = new ReadableStream({
     async start(controller) {
       const send = (type: string, data: unknown) => {
         controller.enqueue(encoder.encode(sseEvent(type, data)));
+      };
+      const fail = (code: ExtractionErrorCode) => {
+        logger.warn({
+          route: "extract-stream",
+          category: code,
+          duration_ms: Date.now() - start,
+        });
+        send("error", { code, correlation_id: correlationId });
+        controller.close();
       };
 
       send("progress", { phase: "parsing", message: "Reading file...", elapsed_ms: 0 });
@@ -240,15 +244,11 @@ export async function POST(request: NextRequest): Promise<Response> {
                 pdfNumPages = detectedPages;
               }
             } else {
-              const code: ExtractionErrorCode =
-                err.code === "not_a_pdf" ? "non-PDF" : "corrupt-PDF";
-              send("error", { code, correlation_id: correlationId });
-              controller.close();
+              fail(mapPdfError(err.code));
               return;
             }
           } else {
-            send("error", { code: "corrupt-PDF", correlation_id: correlationId });
-            controller.close();
+            fail("corrupt-PDF");
             return;
           }
         }
@@ -268,7 +268,11 @@ export async function POST(request: NextRequest): Promise<Response> {
         elapsed_ms: Date.now() - start,
       });
 
-      for await (const event of extractInvoiceStream(input, { logger, customFields })) {
+      for await (const event of extractInvoiceStream(input, {
+        logger,
+        customFields,
+        signal: visitorLeft.signal,
+      })) {
         if (event.type === "field") {
           send("field", { field: event.field, value: event.value });
         } else if (event.type === "progress") {
@@ -278,8 +282,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             elapsed_ms: event.elapsed_ms,
           });
         } else if (event.type === "error") {
-          send("error", { code: event.code, correlation_id: correlationId });
-          controller.close();
+          fail(event.code);
           return;
         } else if (event.type === "complete") {
           const modelFlags = (event.invoice as InvoiceExtraction).flags;
@@ -320,7 +323,15 @@ export async function POST(request: NextRequest): Promise<Response> {
         }
       }
 
-      controller.close();
+      if (!visitorLeft.signal.aborted) controller.close();
+    },
+    cancel() {
+      visitorLeft.abort();
+      logger.info({
+        route: "extract-stream",
+        category: "client-disconnected",
+        duration_ms: Date.now() - start,
+      });
     },
   });
 

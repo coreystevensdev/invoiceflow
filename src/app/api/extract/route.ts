@@ -6,7 +6,7 @@ import {
   type SupportedImageMediaType,
   type UsageSummary,
 } from "@/lib/claude";
-import { parsePdf, PdfParseError, type PdfParseErrorCode } from "@/lib/pdf";
+import { mapPdfError, parsePdf, PdfParseError } from "@/lib/pdf";
 import { looksLikePdf, maxUploadBytes } from "@/lib/limits";
 import {
   confidenceSummary,
@@ -26,8 +26,6 @@ import {
   exceedsMonthlyBudget,
   getModelPricing,
   getMonthlyCumulativeUsd,
-  medianCost,
-  recordMonthlyCost,
 } from "@/lib/cost";
 import {
   CustomFieldsArraySchema,
@@ -120,21 +118,6 @@ export interface ExtractResponse {
   model: string;
   cost_usd: number | null;
   retry_count: number;
-}
-
-function mapPdfError(code: PdfParseErrorCode): ExtractionErrorCode {
-  switch (code) {
-    case "empty_file":
-      return "corrupt-PDF";
-    case "not_a_pdf":
-      return "non-PDF";
-    case "image_only":
-      return "not-an-invoice";
-    case "parse_failed":
-      return "corrupt-PDF";
-    case "parser_unavailable":
-      return "pdf-reader-unavailable";
-  }
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -284,7 +267,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let pdfText: string | null = null;
   let pdfNumPages = 1;
   let pdfMs = 0;
-  // True when pdf-parse returned empty text and we route the raw PDF
+  // True when pdf-parse found a page with no text and we route the raw PDF
   // through Claude vision instead. Distinct from imageMime (which signals
   // a JPG/PNG/GIF/WebP upload).
   let pdfVisionFallback = false;
@@ -389,8 +372,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
   } catch (err) {
     if (request.signal.aborted) {
-      // A cancelled call reports no usage, so it's counted at the usual price.
-      recordMonthlyCost(medianCost() ?? 0);
       logger.info({
         route: "extract",
         category: "client-disconnected",

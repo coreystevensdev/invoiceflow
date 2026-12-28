@@ -94,7 +94,7 @@ export function StreamingResultsView({
 
   return (
     <section
-      className="mt-8 space-y-6"
+      className="mt-8 space-y-6 bg-background"
       aria-label="Extraction in progress"
       aria-busy="true"
       aria-live="polite"

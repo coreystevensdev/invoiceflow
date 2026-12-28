@@ -37,6 +37,47 @@ describe("telling a scan from a PDF with words", () => {
   });
 });
 
+// A page of words and then a page of nothing but `second`, with room for a picture in the file.
+function twoPages(second: string, extra = ""): Buffer {
+  const words = "BT /F1 12 Tf 20 100 Td (Invoice INV-7) Tj ET";
+  const page = (contents: number) =>
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents ${contents} 0 R` +
+    "/Resources<</Font<</F1 7 0 R>>/XObject<</Im1 8 0 R>>>>>>";
+  return Buffer.from(`%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj
+3 0 obj${page(5)}endobj
+4 0 obj${page(6)}endobj
+5 0 obj<</Length ${words.length}>>stream
+${words}
+endstream endobj
+6 0 obj<</Length ${second.length}>>stream
+${second}
+endstream endobj
+7 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+${extra}
+trailer<</Root 1 0 R>>
+%%EOF`);
+}
+
+const PICTURE = `8 0 obj<</Type/XObject /Subtype /Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream
+x
+endstream endobj`;
+
+describe("a PDF where only some pages have words", () => {
+  it("is sent as a file when the other page is a scan", async () => {
+    expect(await codeOf(twoPages("160 0 0 160 20 20 cm /Im1 Do", PICTURE))).toBe(
+      "image_only",
+    );
+  });
+
+  it("is still read as text when the other page is just blank", async () => {
+    const { text, num_pages } = await parsePdf(twoPages("q Q"));
+    expect(num_pages).toBe(2);
+    expect(text).toContain("INV-7");
+  });
+});
+
 describe("parsePdf header sniff", () => {
   it("rejects a plain non-PDF text file as not_a_pdf", async () => {
     expect(await codeOf(Buffer.from("hello world", "utf-8"))).toBe("not_a_pdf");
