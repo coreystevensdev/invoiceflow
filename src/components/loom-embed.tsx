@@ -42,7 +42,7 @@ export function LoomEmbed() {
   return (
     <section
       aria-label="Demo video"
-      className="mt-8 border border-rule-warm p-2"
+      className="mt-8 border border-rule-warm bg-background p-2"
     >
       <div ref={containerRef} className="motion-reduce:hidden">
         <div className="aspect-video overflow-hidden bg-ink-navy/5">

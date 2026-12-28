@@ -4,7 +4,7 @@ export function PrivacySection() {
   return (
     <section
       aria-labelledby="privacy-heading"
-      className="mt-10 border border-rule-warm p-5"
+      className="mt-10 border border-rule-warm bg-background p-5"
     >
       <h2 id="privacy-heading" className="text-base font-semibold text-foreground">
         Zero retention

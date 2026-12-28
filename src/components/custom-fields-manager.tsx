@@ -144,7 +144,7 @@ export function CustomFieldsManager({ fields, onChange }: CustomFieldsManagerPro
   };
 
   return (
-    <details className="mt-4 border border-rule-warm">
+    <details className="mt-4 border border-rule-warm bg-background">
       <summary
         id={summaryId}
         className="cursor-pointer select-none px-6 py-4 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-navy focus-visible:ring-offset-2"

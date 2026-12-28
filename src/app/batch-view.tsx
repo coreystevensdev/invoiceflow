@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import type { ExtractResponse } from "./api/extract/route";
-import type { ExtractionErrorCode } from "@/lib/errors";
+import { describeError, type ExtractionErrorCode } from "@/lib/errors";
 import { TellsightCta } from "@/components/tellsight-cta";
 
 export type BatchFile =
@@ -133,7 +133,7 @@ export function BatchView({ files, inProgress, onReset }: BatchViewProps) {
   const anyCostKnown = successes.some((s) => s.result.cost_usd != null);
 
   return (
-    <section aria-label="Batch extraction results" className="mt-8 space-y-4">
+    <section aria-label="Batch extraction results" className="mt-8 space-y-4 bg-background">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm">
           <span className="font-medium text-foreground">
@@ -229,7 +229,7 @@ export function BatchView({ files, inProgress, onReset }: BatchViewProps) {
                   </>
                 ) : f.kind === "error" ? (
                   <>
-                    {f.code}
+                    {describeError(f.code).title}
                     {f.correlation_id && ` · ${f.correlation_id.slice(0, 8)}`}
                   </>
                 ) : f.kind === "loading" ? (

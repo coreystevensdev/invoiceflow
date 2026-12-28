@@ -11,7 +11,7 @@ export function PreviewCard() {
   return (
     <section
       aria-label="Example extraction output"
-      className="mt-8 border border-rule-warm p-6"
+      className="mt-8 border border-rule-warm bg-background p-6"
     >
       <p className="font-mono text-xs uppercase tracking-[0.18em] text-ink-navy">
         What comes back
