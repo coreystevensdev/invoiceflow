@@ -17,6 +17,7 @@ import {
   uploadForm,
   type CustomField,
 } from "@/lib/custom-fields";
+import { deterministicFlags, mergeFlags } from "@/lib/validate";
 import { ErrorState } from "@/components/error-state";
 import { LoomEmbed } from "@/components/loom-embed";
 import { PrivacySection } from "@/components/privacy-section";
@@ -283,13 +284,13 @@ export default function Home() {
     [customFields, revokeActivePdfUrl],
   );
 
-  // Bulk-upload runner. Drains the file queue with bounded concurrency so we
-  // don't saturate Anthropic's per-IP rate limits or the per-instance extract
-  // quota. Each file's lifecycle (queued → loading → success/error) is
-  // tracked independently in the batch state, so partial failures don't kill
-  // the rest of the batch. The CONCURRENCY constant trades total wall-clock
-  // (lower = serial, slow) against rate-limit pressure (higher = burst, may
-  // trip 429s on large batches).
+  // Bulk-upload runner. Drains the file queue with bounded concurrency because
+  // Anthropic's rate limits are per organization, so one big batch slows down
+  // everybody using this deployment. Each file's lifecycle (queued → loading
+  // → success/error) is tracked independently in the batch state, so partial
+  // failures don't kill the rest of the batch. The CONCURRENCY constant trades
+  // total wall-clock (lower = serial, slow) against rate-limit pressure (higher
+  // = burst, may trip 429s on large batches).
   const runBatch = useCallback(async (files: File[]) => {
     const initial: BatchFile[] = files.map((f) => ({
       kind: "queued",
@@ -341,6 +342,11 @@ export default function Home() {
           return;
         }
         const data = (await res.json()) as ExtractResponse;
+        // The server is on UTC, so the browser decides what's in the future.
+        data.invoice.flags = mergeFlags(
+          data.invoice.flags,
+          deterministicFlags(data.invoice),
+        );
         updateFile(entry.id, {
           kind: "success",
           id: entry.id,

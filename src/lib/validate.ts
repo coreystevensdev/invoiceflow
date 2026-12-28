@@ -10,6 +10,11 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** Midnight here. On its own, a bare ISO date would be midnight in UTC. */
+function localDate(text: string): Date {
+  return new Date(text.replace(/^\d{4}-\d{2}-\d{2}$/, "$&T00:00"));
+}
+
 /**
  * Deterministic cross-field validation. Claude produces its own flags in the
  * extraction response; this function runs an independent pass and merges new
@@ -24,13 +29,15 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   const total = invoice.total.value;
   const billDate = invoice.bill_date.value;
   const dueDate = invoice.due_date.value;
+  const money = (n: number) =>
+    `${invoice.currency.value ?? ""} ${n.toFixed(2)}`.trim();
 
   if (subtotal !== null && tax !== null && total !== null) {
     const computed = round2(subtotal + tax);
     if (Math.abs(computed - total) > MONEY_TOLERANCE) {
       flags.push({
         severity: "error",
-        message: `Math doesn't add up: subtotal ($${subtotal.toFixed(2)}) + tax ($${tax.toFixed(2)}) = $${computed.toFixed(2)}, but total is $${total.toFixed(2)}.`,
+        message: `Math doesn't add up: subtotal (${money(subtotal)}) + tax (${money(tax)}) = ${money(computed)}, but total is ${money(total)}.`,
       });
     }
   }
@@ -43,7 +50,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
     if (Math.abs(lineSumRounded - subtotal) > MONEY_TOLERANCE) {
       flags.push({
         severity: "warning",
-        message: `Line items sum to $${lineSumRounded.toFixed(2)}, but subtotal is $${subtotal.toFixed(2)}.`,
+        message: `Line items sum to ${money(lineSumRounded)}, but subtotal is ${money(subtotal)}.`,
       });
     }
   }
@@ -51,13 +58,13 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   if (total !== null && total <= 0) {
     flags.push({
       severity: "warning",
-      message: `Total is $${total.toFixed(2)}, expected a positive value.`,
+      message: `Total is ${money(total)}, expected a positive value.`,
     });
   }
 
   if (billDate && dueDate) {
-    const bill = new Date(billDate);
-    const due = new Date(dueDate);
+    const bill = localDate(billDate);
+    const due = localDate(dueDate);
     if (!isNaN(bill.getTime()) && !isNaN(due.getTime()) && due < bill) {
       flags.push({
         severity: "error",
@@ -67,7 +74,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   }
 
   if (billDate) {
-    const bill = new Date(billDate);
+    const bill = localDate(billDate);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     if (!isNaN(bill.getTime()) && bill > today) {

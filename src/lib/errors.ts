@@ -11,11 +11,15 @@
  * compiler enforces exhaustiveness through the `Record<...>` types.
  */
 
+import { CUSTOM_FIELD_LIMITS } from "./custom-fields";
+
 export type ExtractionErrorCode =
   | "corrupt-PDF"
   | "oversized-PDF"
   | "non-PDF"
+  | "invalid-custom-fields"
   | "not-an-invoice"
+  | "invoice-too-long"
   | "model-API-failure"
   | "model-credits-exhausted"
   | "rate-limited"
@@ -60,12 +64,24 @@ export const ERROR_DESCRIPTIONS: Record<ExtractionErrorCode, ErrorDescription> =
       nextStep:
         "Export the invoice as a PDF, take a photo of it, or save it as an image, then drop it here.",
     },
+    "invalid-custom-fields": {
+      title: "We couldn't use your custom fields",
+      message: `Your file is fine, but one of the extra fields isn't allowed. The limit is ${CUSTOM_FIELD_LIMITS.maxFields} fields, each with a name of up to ${CUSTOM_FIELD_LIMITS.nameMax} characters and a description of ${CUSTOM_FIELD_LIMITS.descriptionMin} to ${CUSTOM_FIELD_LIMITS.descriptionMax}.`,
+      nextStep: "Fix or remove the field, then upload the file again.",
+    },
     "not-an-invoice": {
       title: "This doesn't look like an invoice",
       message:
         "The file was readable, but the model couldn't find invoice fields. It may be a different kind of document (a manual, a flyer, a receipt fragment) or too low-quality to extract reliably.",
       nextStep:
         "Confirm the file is an invoice and try again. If it's a poor scan, re-scan at higher resolution.",
+    },
+    "invoice-too-long": {
+      title: "This invoice is too long",
+      message:
+        "The model's answer is capped at 4,096 tokens and this invoice needed more. A long list of line items is the usual reason. Nothing is wrong with your file.",
+      nextStep:
+        "Split it into shorter files with fewer line items in each, then upload those.",
     },
     "model-API-failure": {
       title: "The extraction model is unavailable",
@@ -115,7 +131,9 @@ export const STATUS_BY_CODE: Record<ExtractionErrorCode, number> = {
   "corrupt-PDF": 422,
   "oversized-PDF": 413,
   "non-PDF": 415,
+  "invalid-custom-fields": 400,
   "not-an-invoice": 422,
+  "invoice-too-long": 422,
   "model-API-failure": 502,
   // 503 like pdf-reader-unavailable, and not 502: the model is reachable and
   // working, this end of it has no money.

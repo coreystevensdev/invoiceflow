@@ -1,3 +1,5 @@
+import type { InvoiceExtraction } from "../../src/lib/claude";
+
 // Ground truth for one invoice. Only the nine standard fields are scored;
 // line items and flags are deliberately excluded -- line item matching is
 // too brittle (OCR variation, ordering) and flags are deterministic (we
@@ -42,6 +44,8 @@ export type InvoiceScore = {
   overallPass: boolean;
   duration_ms: number;
   cost_usd: number | null;
+  // the whole answer, so a new scoring rule can be tried on an old run
+  answer?: InvoiceExtraction;
   error?: string;
 };
 

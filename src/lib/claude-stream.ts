@@ -8,7 +8,7 @@
  * JSON with Zod after accumulation.
  */
 
-import Anthropic, { APIError } from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import {
   InvoiceExtractionSchema,
@@ -20,6 +20,8 @@ import {
   buildUserContent,
   getExtractionModel,
   isCreditExhausted,
+  isRetryable,
+  waitToRetry,
   withCustomFields,
   type ExtractionInput,
   type UsageSummary,
@@ -269,7 +271,7 @@ export async function* extractInvoiceStream(
 
   const model = options.model ?? getExtractionModel();
   const logger = options.logger;
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, maxRetries: 0 });
   const timeoutSignal = AbortSignal.timeout(EXTRACTION_TIMEOUT_MS);
   const signal = options.signal
     ? AbortSignal.any([options.signal, timeoutSignal])
@@ -363,6 +365,19 @@ export async function* extractInvoiceStream(
         recordCost(cost_usd);
       }
 
+      if (finalMessage.stop_reason === "max_tokens") {
+        logger?.warn({
+          category: "invoice-too-long",
+          output_length: accumulated.length,
+        });
+        yield {
+          type: "error",
+          code: "invoice-too-long",
+          message: `The reply was cut off at ${EXTRACTION_MAX_TOKENS} tokens.`,
+        };
+        return;
+      }
+
       // Stream complete: validate the accumulated JSON with Zod.
       const rawParsed = extractJsonObject(accumulated);
       if (rawParsed === null) {
@@ -406,10 +421,7 @@ export async function* extractInvoiceStream(
     } catch (err) {
       lastError = err;
 
-      const isAbort =
-        (err instanceof Error && err.name === "AbortError") ||
-        (err instanceof DOMException && err.name === "TimeoutError");
-      if (isAbort) {
+      if (timeoutSignal.aborted) {
         yield {
           type: "error",
           code: "extraction-timeout",
@@ -418,18 +430,14 @@ export async function* extractInvoiceStream(
         return;
       }
 
-      const isRetryable =
-        err instanceof APIError &&
-        (err.status === 429 || (err.status ?? 0) >= 500);
-      if (attempt < EXTRACTION_MAX_RETRIES && isRetryable) {
-        const backoffMs = 400 * Math.pow(2, attempt);
+      if (attempt < EXTRACTION_MAX_RETRIES && isRetryable(err)) {
         yield {
           type: "progress",
           phase: "retry",
           message: `Transient error, retrying (${attempt + 1})...`,
           elapsed_ms: Date.now() - start,
         };
-        await new Promise<void>((r) => setTimeout(r, backoffMs));
+        await waitToRetry(err, attempt, signal);
         continue;
       }
 

@@ -127,6 +127,7 @@ jobs:
           path: |
             eval-results/accuracy-table.md
             eval-results/failures.md
+            eval-results/raw/_results.json
 
       - name: Open an issue if three or more fixtures failed
         if: steps.compare.outputs.regressed == '1'

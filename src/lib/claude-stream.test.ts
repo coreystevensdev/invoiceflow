@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   extractInvoiceStream,
@@ -9,6 +10,8 @@ import {
 import { extractInvoice, InvoiceExtractionSchema } from "./claude";
 import { getMonthlyCumulativeUsd, resetMonthlyStateForTests } from "./cost";
 import type { CustomField } from "./custom-fields";
+
+vi.mock("node:timers/promises", { spy: true });
 
 describe("PartialJsonFieldParser", () => {
   it("emits a field once its value object closes", () => {
@@ -175,7 +178,7 @@ function streamed(body: unknown): Response {
   return streamedText(JSON.stringify(body));
 }
 
-function streamedText(text: string): Response {
+function streamedText(text: string, stopReason = "end_turn"): Response {
   const events = [
     {
       type: "message_start",
@@ -199,7 +202,7 @@ function streamedText(text: string): Response {
     { type: "content_block_stop", index: 0 },
     {
       type: "message_delta",
-      delta: { stop_reason: "end_turn", stop_sequence: null },
+      delta: { stop_reason: stopReason, stop_sequence: null },
       usage: { output_tokens: 20 },
     },
     { type: "message_stop" },
@@ -214,6 +217,8 @@ function streamedText(text: string): Response {
 // cover the request that goes out and the checks that run on the reply.
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.mocked(sleep).mockReset();
   resetMonthlyStateForTests();
 });
 
@@ -308,10 +313,22 @@ describe("extractInvoiceStream", () => {
     expect(last).toMatchObject({ type: "error", code: "model-API-failure" });
     expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
   });
+
+  it("says the invoice is too long when the reply runs into the token limit", async () => {
+    const { last } = await run(
+      streamedText(JSON.stringify(reply).slice(0, 200), "max_tokens"),
+    );
+
+    expect(last).toMatchObject({ type: "error", code: "invoice-too-long" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
 });
 
 describe("extractInvoice", () => {
-  function replyWith(content: { type: "text"; text: string }[]) {
+  function replyWith(
+    content: { type: "text"; text: string }[],
+    stopReason = "end_turn",
+  ) {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(async () =>
@@ -321,7 +338,7 @@ describe("extractInvoice", () => {
           role: "assistant",
           model: "claude-sonnet-4-6",
           content,
-          stop_reason: "end_turn",
+          stop_reason: stopReason,
           stop_sequence: null,
           usage: { input_tokens: 10, output_tokens: 20 },
         }),
@@ -357,5 +374,92 @@ describe("extractInvoice", () => {
       extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
     ).rejects.toMatchObject({ code: "model-API-failure" });
     expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
+
+  it("says the invoice is too long when the reply runs into the token limit", async () => {
+    replyWith([{ type: "text", text: JSON.stringify(reply).slice(0, 200) }], "max_tokens");
+
+    await expect(
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }),
+    ).rejects.toMatchObject({ code: "invoice-too-long" });
+    expect(getMonthlyCumulativeUsd()).toBeGreaterThan(0);
+  });
+});
+
+// Both ways in, each reduced to the event or the error it ends with.
+describe.each([
+  [
+    "one file",
+    async () => {
+      const events = [];
+      for await (const event of extractInvoiceStream(
+        { kind: "text", text: "INVOICE" },
+        { apiKey: "test" },
+      )) {
+        events.push(event);
+      }
+      return events.at(-1);
+    },
+  ],
+  [
+    "a batch",
+    () =>
+      extractInvoice({ kind: "text", text: "INVOICE" }, { apiKey: "test" }).catch(
+        (err: unknown) => err,
+      ),
+  ],
+])("extracting %s", (_name, outcome) => {
+  function runOutOfTime() {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => timeout(20));
+  }
+
+  const refusal = (status: number, headers?: HeadersInit) =>
+    Response.json(
+      { type: "error", error: { type: "api_error", message: "not now" } },
+      { status, headers },
+    );
+
+  it("says it took too long when no reply comes in time", async () => {
+    runOutOfTime();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+
+    expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
+  });
+
+  it.each([
+    ["answers with an error", async () => refusal(500)],
+    ["can't be reached", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("tries three times when Anthropic %s", async (_why, respond) => {
+    vi.mocked(sleep).mockResolvedValue(undefined);
+    const fetchStub = vi.fn<typeof fetch>(respond);
+    vi.stubGlobal("fetch", fetchStub);
+
+    expect(await outcome()).toMatchObject({ code: "model-API-failure" });
+    expect(fetchStub).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(sleep).mock.calls.map(([ms]) => ms)).toEqual([400, 800]);
+  });
+
+  it("waits as long as Anthropic asks when it is rate limiting", async () => {
+    vi.mocked(sleep).mockResolvedValue(undefined);
+    vi.stubGlobal("fetch", async () => refusal(429, { "retry-after": "30" }));
+
+    await outcome();
+    expect(vi.mocked(sleep).mock.calls.map(([ms]) => ms)).toEqual([30_000, 30_000]);
+  });
+
+  it("stops waiting to try again once its own time is up", async () => {
+    runOutOfTime();
+    vi.stubGlobal("fetch", async () => refusal(429, { "retry-after": "60" }));
+
+    expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
   });
 });
