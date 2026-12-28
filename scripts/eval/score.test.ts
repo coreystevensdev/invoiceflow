@@ -1,11 +1,39 @@
 import { describe, it, expect } from "vitest";
 import {
+  invoiceToGroundTruth,
   scoreStringField,
   scoreDateField,
   scoreNumericField,
   scoreInvoice,
 } from "./score";
 import type { GroundTruth } from "./types";
+
+describe("invoiceToGroundTruth", () => {
+  it("takes each scored value from its own field, and a missing one as blank", () => {
+    expect(
+      invoiceToGroundTruth({
+        invoice_number: { value: "INV-1" },
+        vendor: { name: "Acme" },
+        bill_date: { value: "2026-04-01" },
+        due_date: { value: "2026-04-30" },
+        po_number: { value: null },
+        subtotal: { value: 100 },
+        tax: { value: 8 },
+        total: { value: 108 },
+      }),
+    ).toEqual({
+      invoice_number: "INV-1",
+      vendor_name: "Acme",
+      bill_date: "2026-04-01",
+      due_date: "2026-04-30",
+      po_number: null,
+      subtotal: 100,
+      tax: 8,
+      total: 108,
+      currency: null,
+    });
+  });
+});
 
 describe("scoreStringField", () => {
   it("matches exact strings after trim+lowercase", () => {

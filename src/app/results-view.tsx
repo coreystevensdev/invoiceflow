@@ -830,7 +830,7 @@ export function ResultsView({
   }, [inv, customFields, result.invoice]);
 
   return (
-    <section className="mt-8 space-y-6" aria-label="Extraction results" data-results-section>
+    <section className="mt-8 space-y-6 bg-background print:bg-transparent" aria-label="Extraction results" data-results-section>
       <div
         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-foreground/60"
         role="status"

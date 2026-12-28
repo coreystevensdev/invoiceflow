@@ -1,4 +1,5 @@
 import { PDFParse } from "pdf-parse";
+import type { ExtractionErrorCode } from "./errors";
 
 export interface PdfTextResult {
   text: string;
@@ -14,6 +15,12 @@ const PDF_HEADER_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d];
 function hasPdfHeader(bytes: Buffer): boolean {
   if (bytes.length < PDF_HEADER_BYTES.length) return false;
   return PDF_HEADER_BYTES.every((expected, i) => bytes[i] === expected);
+}
+
+// Pictures are stream objects, whose headers a PDF never compresses. Reading the
+// bytes avoids decoding every image in an upload just to learn that there is one.
+function hasPicture(bytes: Buffer): boolean {
+  return /\/Subtype\s*\/Image\b/.test(bytes.toString("latin1"));
 }
 
 // pdfjs resolves its worker file and its native canvas binding at run time, not
@@ -46,8 +53,7 @@ function isParserUnavailable(message: string): boolean {
 /**
  * Parse raw PDF bytes into text. Throws PdfParseError with a typed code so
  * the route handler can map each failure mode to a typed user-facing
- * response (mapPdfError in api/extract/route.ts) without parsing free-form
- * messages.
+ * response (mapPdfError below) without parsing free-form messages.
  */
 export async function parsePdf(bytes: Buffer): Promise<PdfTextResult> {
   if (bytes.length === 0) {
@@ -75,9 +81,15 @@ export async function parsePdf(bytes: Buffer): Promise<PdfTextResult> {
     const result = await parser.getText();
     const text = result.text;
     // pdf-parse ends every page with "-- 1 of 1 --", so `text` has something in it even for a scan.
-    if (result.pages.every((page) => !page.text.trim())) {
+    const wordless = result.pages.filter((page) => !page.text.trim());
+    // One scanned page is enough to send the whole file, or that page would be
+    // lost in silence. A blank page has no words either, so look for a picture.
+    if (
+      wordless.length === result.pages.length ||
+      (wordless.length > 0 && hasPicture(bytes))
+    ) {
       throw new PdfParseError(
-        "This PDF contains no extractable text. It may be an image-only scan, try OCR first, or use a PDF with selectable text.",
+        "This PDF has pages with no extractable text. They may be image-only scans, try OCR first, or use a PDF with selectable text.",
         "image_only",
         { size: bytes.length, num_pages: result.total },
       );
@@ -111,6 +123,21 @@ export type PdfParseErrorCode =
   | "image_only"
   | "parse_failed"
   | "parser_unavailable";
+
+export function mapPdfError(code: PdfParseErrorCode): ExtractionErrorCode {
+  switch (code) {
+    case "empty_file":
+      return "corrupt-PDF";
+    case "not_a_pdf":
+      return "non-PDF";
+    case "image_only":
+      return "not-an-invoice";
+    case "parse_failed":
+      return "corrupt-PDF";
+    case "parser_unavailable":
+      return "pdf-reader-unavailable";
+  }
+}
 
 export class PdfParseError extends Error {
   readonly code: PdfParseErrorCode;

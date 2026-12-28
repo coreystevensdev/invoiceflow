@@ -53,6 +53,26 @@ describe("deterministicFlags", () => {
     expect(deterministicFlags(invoice)).toEqual([]);
   });
 
+  it.each([
+    ["JPY", 1, 0],
+    ["JPY", 3, 2],
+    ["jpy", 1, 0],
+    ["USD", 1, 2],
+    [null, 1, 2],
+  ])("in %s, a gap of %d raises %d flags", (currency, gap, count) => {
+    const sure = { confidence: "high" as const, reasoning: "" };
+    const invoice = makeInvoice({
+      currency: { value: currency, ...sure },
+      subtotal: { value: 1234, ...sure },
+      tax: { value: 123, ...sure },
+      total: { value: 1357 + gap, ...sure },
+      line_items: [
+        { description: null, quantity: null, unit_price: null, amount: 1234 + gap },
+      ],
+    });
+    expect(deterministicFlags(invoice)).toHaveLength(count);
+  });
+
   it("flags line items not summing to subtotal", () => {
     const invoice = makeInvoice({
       line_items: [

@@ -1,7 +1,7 @@
 # InvoiceFlow
 
 [![CI](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/invoiceflow/actions/workflows/ci.yml)
-<img src="https://img.shields.io/badge/tests-261-brightgreen" alt="261 tests">
+<img src="https://img.shields.io/badge/tests-298-brightgreen" alt="298 tests">
 
 Upload an invoice as a PDF or a photo, and InvoiceFlow pulls out the vendor, dates, line items, tax and total, ready for a spreadsheet.
 
@@ -24,7 +24,7 @@ Claude reads the whole invoice, so there is no template to set up for each vendo
 
 ## Evaluation
 
-150 made-up invoices with known answers were read and scored. All but one were plain text in the same layout, so the score says nothing about scans or photos.
+150 made-up invoices with known answers were read and scored. All but one went to Claude as plain text in the same layout, skipping the step that reads a PDF. So the score says very little about PDFs, and nothing about scans or photos.
 
 | Metric | Result | What it tells you |
 | --- | --- | --- |
@@ -44,9 +44,9 @@ config:
     wrappingWidth: 280
 ---
 flowchart TB
-    U["PDF or photo"] --> T["Is there text inside the file?"]
+    U["PDF or photo"] --> T["Does every page have text?"]
     T -->|yes| X["Send the text"]
-    T -->|"no, it's a scan or photo"| V["Send the file itself"]
+    T -->|"no, some of it is a scan or photo"| V["Send the file itself"]
     X --> C["Claude fills in a fixed set of fields"]
     V --> C
     C --> K["Check the fields, math and dates"]
@@ -78,7 +78,7 @@ npm run dev                  # then open http://localhost:3000
 
 ## Testing
 
-261 tests run with `npm test`. They cover 85% of lines in the files they load, about 46% of the whole app. CI stops the 85% from dropping. The page has no tests.
+298 tests run with `npm test`. They cover 89% of lines in the files they load, about 54% of the whole app. CI stops the 89% from dropping. The page itself has no tests, though its error box and its list of several files do.
 
 AI tools helped with development, and the tests and the evaluation check the results.
 

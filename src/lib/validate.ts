@@ -6,6 +6,13 @@ import type {
 
 const MONEY_TOLERANCE = 0.02;
 
+// ISO 4217 currencies with no cents. Their smallest step is 1, so the same
+// two steps of rounding room are 2 whole units.
+const NO_CENTS = new Set([
+  "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+  "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -29,12 +36,15 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
   const total = invoice.total.value;
   const billDate = invoice.bill_date.value;
   const dueDate = invoice.due_date.value;
+  const tolerance = NO_CENTS.has(invoice.currency.value?.toUpperCase() ?? "")
+    ? 2
+    : MONEY_TOLERANCE;
   const money = (n: number) =>
     `${invoice.currency.value ?? ""} ${n.toFixed(2)}`.trim();
 
   if (subtotal !== null && tax !== null && total !== null) {
     const computed = round2(subtotal + tax);
-    if (Math.abs(computed - total) > MONEY_TOLERANCE) {
+    if (Math.abs(computed - total) > tolerance) {
       flags.push({
         severity: "error",
         message: `Math doesn't add up: subtotal (${money(subtotal)}) + tax (${money(tax)}) = ${money(computed)}, but total is ${money(total)}.`,
@@ -47,7 +57,7 @@ export function deterministicFlags(invoice: InvoiceExtraction): ExtractionFlag[]
       .map((li) => li.amount ?? 0)
       .reduce((a, b) => a + b, 0);
     const lineSumRounded = round2(lineSum);
-    if (Math.abs(lineSumRounded - subtotal) > MONEY_TOLERANCE) {
+    if (Math.abs(lineSumRounded - subtotal) > tolerance) {
       flags.push({
         severity: "warning",
         message: `Line items sum to ${money(lineSumRounded)}, but subtotal is ${money(subtotal)}.`,

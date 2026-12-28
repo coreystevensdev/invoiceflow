@@ -18,6 +18,7 @@ import {
   uploadForm,
   type CustomField,
 } from "@/lib/custom-fields";
+import { readExtractionEvents } from "@/lib/sse";
 import { deterministicFlags, mergeFlags } from "@/lib/validate";
 import { ErrorState } from "@/components/error-state";
 import { LoomEmbed } from "@/components/loom-embed";
@@ -27,29 +28,6 @@ import { CustomFieldsManager } from "@/components/custom-fields-manager";
 import { ResultsSkeleton, StreamingResultsView } from "@/components/extraction-status";
 import { ResultsView, type WebhookStatus } from "./results-view";
 import { BatchView, type BatchFile } from "./batch-view";
-
-// Parses raw SSE text into {event, data} pairs. Each SSE message ends with
-// a blank line (\n\n). Returns complete events from the buffer and the
-// remaining incomplete fragment.
-function parseSseChunk(
-  buffer: string,
-): { events: Array<{ event: string; data: string }>; remainder: string } {
-  const events: Array<{ event: string; data: string }> = [];
-  const messages = buffer.split("\n\n");
-  // The last element is an incomplete message (or empty if buffer ends with \n\n).
-  const remainder = messages.pop() ?? "";
-  for (const message of messages) {
-    if (!message.trim()) continue;
-    let event = "message";
-    let data = "";
-    for (const line of message.split("\n")) {
-      if (line.startsWith("event: ")) event = line.slice(7).trim();
-      else if (line.startsWith("data: ")) data = line.slice(6);
-    }
-    if (data) events.push({ event, data });
-  }
-  return { events, remainder };
-}
 
 type Status =
   | { kind: "idle" }
@@ -222,65 +200,44 @@ export default function Home() {
         return;
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let sseBuffer = "";
-
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          sseBuffer += decoder.decode(value, { stream: true });
-          const { events, remainder } = parseSseChunk(sseBuffer);
-          sseBuffer = remainder;
-
-          for (const { event, data } of events) {
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(data);
-            } catch {
-              continue;
-            }
-            const p = parsed as Record<string, unknown>;
-
-            if (event === "progress") {
-              setStatus((prev) => {
-                if (prev.kind !== "streaming") return prev;
-                return {
-                  ...prev,
-                  phase:
-                    typeof p["message"] === "string" ? p["message"] : prev.phase,
-                };
-              });
-            } else if (event === "field") {
-              setStatus((prev) => {
-                if (prev.kind !== "streaming") return prev;
-                return {
-                  ...prev,
-                  partialFields: {
-                    ...prev.partialFields,
-                    [p["field"] as string]: p["value"],
-                  },
-                };
-              });
-            } else if (event === "error") {
-              revokeActivePdfUrl();
-              setStatus({
-                kind: "error",
-                code: (p["code"] as ExtractionErrorCode) ?? "model-API-failure",
-                correlation_id: p["correlation_id"] as string | undefined,
-              });
-              return;
-            } else if (event === "complete") {
-              const result = p as unknown as ExtractResponse;
-              setStatus({
-                kind: "success",
-                result,
-                filename: file.name,
-                pdfUrl,
-              });
-            }
+        for await (const { event, data: p } of readExtractionEvents(res.body)) {
+          if (event === "progress") {
+            setStatus((prev) => {
+              if (prev.kind !== "streaming") return prev;
+              return {
+                ...prev,
+                phase:
+                  typeof p["message"] === "string" ? p["message"] : prev.phase,
+              };
+            });
+          } else if (event === "field") {
+            setStatus((prev) => {
+              if (prev.kind !== "streaming") return prev;
+              return {
+                ...prev,
+                partialFields: {
+                  ...prev.partialFields,
+                  [p["field"] as string]: p["value"],
+                },
+              };
+            });
+          } else if (event === "error") {
+            revokeActivePdfUrl();
+            setStatus({
+              kind: "error",
+              code: (p["code"] as ExtractionErrorCode) ?? "model-API-failure",
+              correlation_id: p["correlation_id"] as string | undefined,
+            });
+            return;
+          } else if (event === "complete") {
+            const result = p as unknown as ExtractResponse;
+            setStatus({
+              kind: "success",
+              result,
+              filename: file.name,
+              pdfUrl,
+            });
           }
         }
       } catch {
@@ -613,7 +570,7 @@ export default function Home() {
   return (
     <main id="main-content" className="min-h-screen">
       <div className="mx-auto max-w-4xl px-6 py-10 sm:py-16">
-        <header className="animate-field-reveal mb-10 border-b border-rule-warm pb-7 motion-reduce:animate-none">
+        <header className="animate-field-reveal mb-10 bg-background border-b border-rule-warm pb-7 motion-reduce:animate-none">
           <h1 className="text-4xl font-extrabold tracking-tight leading-none sm:text-5xl">
             InvoiceFlow
           </h1>
@@ -624,7 +581,7 @@ export default function Home() {
 
         <div
           data-print-hide
-          className={`animate-field-reveal [animation-delay:60ms] grid overflow-hidden border transition-colors motion-reduce:animate-none sm:grid-cols-[2fr_1fr] ${
+          className={`animate-field-reveal [animation-delay:60ms] grid overflow-hidden border bg-background transition-colors motion-reduce:animate-none sm:grid-cols-[2fr_1fr] ${
             isDragging && !dropzoneBusy ? "border-ink-navy" : "border-rule-warm"
           }`}
         >
@@ -817,7 +774,7 @@ export default function Home() {
         </div>
       </div>
 
-      <footer className="mt-auto border-t border-rule-warm py-6 text-center text-sm text-foreground/60">
+      <footer className="mt-auto border-t border-rule-warm bg-background py-6 text-center text-sm text-foreground/60">
         <div className="mx-auto flex max-w-4xl flex-col items-center gap-y-2 px-6">
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
             <span>

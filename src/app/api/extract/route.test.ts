@@ -132,6 +132,7 @@ describe("POST /api/extract when the person leaves", () => {
     await vi.waitFor(() => expect(upstream?.aborted).toBe(true));
 
     expect((await response).status).toBe(499);
-    expect(getMonthlyCumulativeUsd()).toBe(0.02);
+    // A usual call, plus the longest reply it was allowed: 4,096 tokens at $15 a million.
+    expect(getMonthlyCumulativeUsd()).toBeCloseTo(0.02 + 0.06144, 8);
   });
 });

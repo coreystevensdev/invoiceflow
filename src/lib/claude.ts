@@ -8,6 +8,7 @@ import {
   exceedsBudget,
   recordCost,
   recordMonthlyCost,
+  recordUnreportedCost,
 } from "./cost";
 import type { Logger } from "./log";
 import type { CustomField } from "./custom-fields";
@@ -440,6 +441,9 @@ export async function extractInvoice(
     } catch (err) {
       lastError = err;
       if (err instanceof ExtractionError) throw err;
+
+      // Out of time, or the person left. Anthropic may still bill for it.
+      if (signal.aborted) recordUnreportedCost(model, EXTRACTION_MAX_TOKENS);
 
       // The SDK throws its own error type for an abort, so don't go by the name.
       if (timeoutSignal.aborted) {

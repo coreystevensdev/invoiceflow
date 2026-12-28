@@ -147,8 +147,15 @@ export const STATUS_BY_CODE: Record<ExtractionErrorCode, number> = {
   "pdf-reader-unavailable": 503,
 };
 
+// A tab left open through a deploy can be sent a code its own copy of the table lacks.
+const UNKNOWN_ERROR: ErrorDescription = {
+  title: "Something went wrong",
+  message: "The extraction failed for a reason this page doesn't recognize.",
+  nextStep: "Reload the page to get the latest version, then try the file again.",
+};
+
 export function describeError(code: ExtractionErrorCode): ErrorDescription {
-  return ERROR_DESCRIPTIONS[code];
+  return ERROR_DESCRIPTIONS[code] ?? UNKNOWN_ERROR;
 }
 
 export interface ExtractionErrorResponse {

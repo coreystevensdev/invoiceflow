@@ -18,9 +18,9 @@ const nextConfig: NextConfig = {
   //
   // pdf.worker.mjs is a third thing tracing misses: pdfjs resolves it by path
   // at run time rather than importing it, so nothing static points at it. Its
-  // absence surfaces as "Setting up fake worker failed", which the wrapper maps
-  // to corrupt-PDF, telling the user their file is broken when the deployment
-  // is. Named explicitly rather than globbing pdfjs-dist, which is 36MB.
+  // absence surfaces as "Setting up fake worker failed", which the wrapper
+  // maps to pdf-reader-unavailable. Named explicitly rather than globbing
+  // pdfjs-dist, which is 36MB.
   outputFileTracingIncludes: {
     "/api/extract": [
       "./node_modules/@napi-rs/**",
