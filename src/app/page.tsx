@@ -11,6 +11,7 @@ import {
 import type { ExtractResponse } from "./api/extract/route";
 import type { InvoiceExtraction } from "@/lib/claude";
 import type { ExtractionErrorCode } from "@/lib/errors";
+import { MAX_IMAGE_MB, MAX_PDF_MB, maxUploadBytes } from "@/lib/limits";
 import {
   loadCustomFields,
   saveCustomFields,
@@ -159,6 +160,12 @@ export default function Home() {
 
   const streamExtraction = useCallback(
     async (file: File) => {
+      if (file.size > maxUploadBytes(file)) {
+        revokeActivePdfUrl();
+        setStatus({ kind: "error", code: "oversized-PDF" });
+        return;
+      }
+
       // Create the blob URL immediately so the PDF preview renders while
       // fields stream in, rather than waiting for extraction to complete.
       const pdfUrl = URL.createObjectURL(file);
@@ -319,6 +326,15 @@ export default function Home() {
     const processOne = async (entry: BatchFile) => {
       const file = fileById.get(entry.id);
       if (!file) return;
+      if (file.size > maxUploadBytes(file)) {
+        updateFile(entry.id, {
+          kind: "error",
+          id: entry.id,
+          filename: entry.filename,
+          code: "oversized-PDF",
+        });
+        return;
+      }
       updateFile(entry.id, {
         kind: "loading",
         id: entry.id,
@@ -717,7 +733,7 @@ export default function Home() {
                   ? `Streaming results from Claude. Fields appear as they arrive.`
                   : batchInProgress
                     ? `Up to 3 in parallel. Failed files don't stop the batch.`
-                    : "PDF up to 25 MB · JPG/PNG/GIF/WebP up to 3.5 MB. Drop multiple to batch-extract."}
+                    : `PDF up to ${MAX_PDF_MB} MB · JPG/PNG/GIF/WebP up to ${MAX_IMAGE_MB} MB. Drop multiple to batch-extract.`}
             </p>
           </label>
 

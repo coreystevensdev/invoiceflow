@@ -81,7 +81,7 @@ src/
 │   ├── log.ts                        Structured correlation-ID logger (allowlist)
 │   ├── cost.ts                       Rolling-median cost ceiling
 │   ├── rate-limit.ts                 Sliding-window limiter
-│   ├── limits.ts                     Size and page ceilings in one place
+│   ├── limits.ts                     Upload size limits, for the page and both routes
 │   ├── ssrf-guard.ts                 Blocks webhook URLs pointing at private ranges
 │   ├── custom-fields.ts              Runtime field definitions to schema
 │   └── site.ts                       Canonical URL helper
@@ -274,7 +274,7 @@ npx vercel          # preview
 npx vercel --prod   # production
 ```
 
-`ANTHROPIC_API_KEY` is required. `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL` and `MONTHLY_BUDGET_USD` (default 25 per instance) are optional, and `.env.example` describes each one. PDFs are capped at 25 MB and images at 3.5 MB, set by `MAX_PDF_BYTES` and `MAX_IMAGE_BYTES` in `src/lib/limits.ts`.
+`ANTHROPIC_API_KEY` is required. `CLAUDE_MODEL` (default `claude-sonnet-4-6`), `MODEL_PRICING_USD`, `SITE_URL` and `MONTHLY_BUDGET_USD` (default 25 per instance) are optional, and `.env.example` describes each one. PDFs are capped at 4 MB, because Vercel refuses a request over 4.5 MB before this code runs, and images at 3.5 MB. `src/lib/limits.ts` sets both.
 
 ## Verification and ongoing evaluation
 

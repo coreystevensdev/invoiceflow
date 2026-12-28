@@ -77,3 +77,18 @@ describe("POST /api/extract-stream custom fields", () => {
     expect(await response.json()).toMatchObject({ code: "invalid-custom-fields" });
   });
 });
+
+describe("POST /api/extract-stream file size", () => {
+  it("returns 413 oversized-PDF for a PDF over 4 MB", async () => {
+    const formData = new FormData();
+    formData.append(
+      "pdf",
+      new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.pdf", {
+        type: "application/pdf",
+      }),
+    );
+    const response = await POST(buildRequest(formData));
+    expect(response.status).toBe(413);
+    expect((await response.json()).code).toBe("oversized-PDF");
+  });
+});
