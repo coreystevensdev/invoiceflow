@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, it, expect, vi } from "vitest";
 import { parsePdf, PdfParseError } from "./pdf";
 
@@ -10,6 +11,31 @@ async function codeOf(bytes: Buffer): Promise<string> {
     throw err;
   }
 }
+
+// A grey box and no words, which is all pdf-parse can see of a scan.
+const SCAN = Buffer.from(`%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R>>endobj
+4 0 obj<</Length 24>>stream
+0.5 g 20 20 160 160 re f
+endstream endobj
+trailer<</Root 1 0 R>>
+%%EOF`);
+
+describe("telling a scan from a PDF with words", () => {
+  it("reports a page with no words as image_only", async () => {
+    expect(await codeOf(SCAN)).toBe("image_only");
+  });
+
+  it("reads the words when there are some", async () => {
+    const { text, num_pages } = await parsePdf(
+      await readFile("public/sample-invoice.pdf"),
+    );
+    expect(num_pages).toBe(1);
+    expect(text).toContain("INV-2026-0042");
+  });
+});
 
 describe("parsePdf header sniff", () => {
   it("rejects a plain non-PDF text file as not_a_pdf", async () => {

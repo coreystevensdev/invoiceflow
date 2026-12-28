@@ -74,6 +74,21 @@ describe("POST /api/extract pricing pre-check", () => {
   });
 });
 
+describe("POST /api/extract file size", () => {
+  it("returns 413 oversized-PDF for a PDF over 4 MB", async () => {
+    const formData = new FormData();
+    formData.append(
+      "pdf",
+      new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.pdf", {
+        type: "application/pdf",
+      }),
+    );
+    const response = await POST(buildRequest(formData));
+    expect(response.status).toBe(413);
+    expect((await response.json()).code).toBe("oversized-PDF");
+  });
+});
+
 describe("POST /api/extract custom fields", () => {
   it.each([
     ["isn't JSON", "account number"],

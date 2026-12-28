@@ -7,7 +7,7 @@ import {
   type UsageSummary,
 } from "@/lib/claude";
 import { parsePdf, PdfParseError, type PdfParseErrorCode } from "@/lib/pdf";
-import { MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "@/lib/limits";
+import { looksLikePdf, maxUploadBytes } from "@/lib/limits";
 import {
   confidenceSummary,
   deterministicFlags,
@@ -261,20 +261,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const declaredMime = (file.type || "").toLowerCase();
-  const looksLikePdf =
-    declaredMime === "application/pdf" ||
-    file.name.toLowerCase().endsWith(".pdf");
-
   const bytes = Buffer.from(await file.arrayBuffer());
-  const imageMime = looksLikePdf ? null : detectImageMime(declaredMime, bytes);
+  const imageMime = looksLikePdf(file) ? null : detectImageMime(declaredMime, bytes);
 
-  if (!looksLikePdf && !imageMime) {
+  if (!looksLikePdf(file) && !imageMime) {
     return respond("non-PDF", {
       detected: { mime: declaredMime || "unknown", size_bytes: file.size },
     });
   }
 
-  const sizeCap = imageMime ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
+  const sizeCap = maxUploadBytes(file);
   if (file.size > sizeCap) {
     return respond("oversized-PDF", {
       detected: {

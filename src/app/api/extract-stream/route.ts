@@ -6,7 +6,7 @@ import {
 } from "@/lib/claude";
 import { extractInvoiceStream } from "@/lib/claude-stream";
 import { parsePdf, PdfParseError } from "@/lib/pdf";
-import { MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "@/lib/limits";
+import { looksLikePdf, maxUploadBytes } from "@/lib/limits";
 import { confidenceSummary, deterministicFlags, mergeFlags } from "@/lib/validate";
 import { toErrorResponse, type ExtractionErrorCode } from "@/lib/errors";
 import { createLogger } from "@/lib/log";
@@ -187,12 +187,10 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   const declaredMime = (file.type || "").toLowerCase();
-  const looksLikePdf =
-    declaredMime === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
   const bytes = Buffer.from(await file.arrayBuffer());
-  const imageMime = looksLikePdf ? null : detectImageMime(declaredMime, bytes);
+  const imageMime = looksLikePdf(file) ? null : detectImageMime(declaredMime, bytes);
 
-  if (!looksLikePdf && !imageMime) {
+  if (!looksLikePdf(file) && !imageMime) {
     const { body, status, headers } = toErrorResponse({
       code: "non-PDF",
       correlationId,
@@ -201,7 +199,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     return Response.json(body, { status, headers });
   }
 
-  const sizeCap = imageMime ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
+  const sizeCap = maxUploadBytes(file);
   if (file.size > sizeCap) {
     const { body, status, headers } = toErrorResponse({
       code: "oversized-PDF",
