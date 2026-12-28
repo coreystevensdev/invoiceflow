@@ -32,7 +32,10 @@ import {
   exceedsBudget,
   recordCost,
   recordMonthlyCost,
+  recordUnreportedCost,
+  type Usage,
 } from "./cost";
+import type { ExtractionErrorCode } from "./errors";
 import type { Logger } from "./log";
 
 // Derived via z.toJSONSchema (zod v4 built-in, no separate
@@ -233,7 +236,7 @@ export type StreamEvent =
       cost_usd: number | null;
       retry_count: number;
     }
-  | { type: "error"; code: string; message: string };
+  | { type: "error"; code: ExtractionErrorCode; message: string };
 
 export interface ExtractInvoiceStreamOptions {
   apiKey?: string;
@@ -292,6 +295,8 @@ export async function* extractInvoiceStream(
   for (let attempt = 0; attempt <= EXTRACTION_MAX_RETRIES; attempt++) {
     const parser = new PartialJsonFieldParser();
     let accumulated = "";
+    let inputUsage: Usage | undefined;
+    let isCounted = false;
 
     try {
       const stream = client.messages.stream(
@@ -320,6 +325,7 @@ export async function* extractInvoiceStream(
       );
 
       for await (const event of stream) {
+        if (event.type === "message_start") inputUsage = event.message.usage;
         if (
           event.type === "content_block_delta" &&
           event.delta.type === "text_delta"
@@ -335,6 +341,7 @@ export async function* extractInvoiceStream(
 
       // Counted before the reply is checked, since Anthropic bills it either way.
       const finalMessage = await stream.finalMessage();
+      isCounted = true;
       const rawUsage = finalMessage.usage as unknown as Record<string, unknown>;
       const usage: UsageSummary = {
         input_tokens: finalMessage.usage.input_tokens,
@@ -430,6 +437,8 @@ export async function* extractInvoiceStream(
         return;
       }
 
+      if (options.signal?.aborted) return;
+
       if (attempt < EXTRACTION_MAX_RETRIES && isRetryable(err)) {
         yield {
           type: "progress",
@@ -442,6 +451,11 @@ export async function* extractInvoiceStream(
       }
 
       break;
+    } finally {
+      // Also runs when the caller stops reading partway through.
+      if (!isCounted && (inputUsage || signal.aborted)) {
+        recordUnreportedCost(model, EXTRACTION_MAX_TOKENS, inputUsage);
+      }
     }
   }
 

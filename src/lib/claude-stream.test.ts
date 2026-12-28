@@ -7,11 +7,18 @@ import {
   STREAMING_FIELD_KEYS,
   streamingSchemaConstraint,
 } from "./claude-stream";
-import { extractInvoice, InvoiceExtractionSchema } from "./claude";
+import {
+  EXTRACTION_MAX_TOKENS,
+  extractInvoice,
+  InvoiceExtractionSchema,
+} from "./claude";
 import { getMonthlyCumulativeUsd, resetMonthlyStateForTests } from "./cost";
 import type { CustomField } from "./custom-fields";
 
 vi.mock("node:timers/promises", { spy: true });
+
+// At the default model's $15 per million output tokens.
+const LONGEST_REPLY_USD = EXTRACTION_MAX_TOKENS * 15e-6;
 
 describe("PartialJsonFieldParser", () => {
   it("emits a field once its value object closes", () => {
@@ -324,6 +331,42 @@ describe("extractInvoiceStream", () => {
   });
 });
 
+describe("a streamed reply nobody reads to the end", () => {
+  const input = { kind: "text" as const, text: "INVOICE" };
+
+  it("counts what it read plus the longest reply when the reader stops", async () => {
+    vi.stubGlobal("fetch", async () => streamed(reply));
+
+    for await (const event of extractInvoiceStream(input, { apiKey: "test" })) {
+      if (event.type === "field") break;
+    }
+
+    expect(getMonthlyCumulativeUsd()).toBeCloseTo(LONGEST_REPLY_USD + 10 * 3e-6, 8);
+  });
+
+  it("ends quietly, with one count, when the person leaves", async () => {
+    const visitor = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => {
+        visitor.abort();
+        throw new DOMException("aborted", "AbortError");
+      }),
+    );
+
+    const events = [];
+    for await (const event of extractInvoiceStream(input, {
+      apiKey: "test",
+      signal: visitor.signal,
+    })) {
+      events.push(event.type);
+    }
+
+    expect(events).toEqual(["progress"]);
+    expect(getMonthlyCumulativeUsd()).toBeCloseTo(LONGEST_REPLY_USD);
+  });
+});
+
 describe("extractInvoice", () => {
   function replyWith(
     content: { type: "text"; text: string }[],
@@ -433,6 +476,7 @@ describe.each([
     );
 
     expect(await outcome()).toMatchObject({ code: "extraction-timeout" });
+    expect(getMonthlyCumulativeUsd()).toBeCloseTo(LONGEST_REPLY_USD);
   });
 
   it.each([
@@ -444,6 +488,7 @@ describe.each([
     vi.stubGlobal("fetch", fetchStub);
 
     expect(await outcome()).toMatchObject({ code: "model-API-failure" });
+    expect(getMonthlyCumulativeUsd()).toBe(0);
     expect(fetchStub).toHaveBeenCalledTimes(3);
     expect(vi.mocked(sleep).mock.calls.map(([ms]) => ms)).toEqual([400, 800]);
   });

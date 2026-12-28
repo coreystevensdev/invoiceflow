@@ -277,6 +277,21 @@ export function recordMonthlyCost(cost: number): void {
   monthlyState.cumulativeUsd += cost;
 }
 
+/**
+ * For a call cut off before it reported what it used. Counts the longest reply
+ * it was allowed, plus its input if known and a usual call if not.
+ */
+export function recordUnreportedCost(
+  model: string,
+  maxOutputTokens: number,
+  input?: Usage,
+): void {
+  const usage = { input_tokens: 0, ...input, output_tokens: maxOutputTokens };
+  recordMonthlyCost(
+    (computeCost(usage, model) ?? 0) + (input ? 0 : (medianCost() ?? 0)),
+  );
+}
+
 export function exceedsMonthlyBudget(): boolean {
   resolveCurrentMonth();
   return monthlyState.cumulativeUsd >= getMonthlyBudgetUsd();
