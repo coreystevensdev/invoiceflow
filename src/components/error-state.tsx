@@ -60,7 +60,7 @@ export function ErrorState({
   onRetry,
 }: ErrorStateProps) {
   const description = describeError(code);
-  const icon = ICON_BY_CODE[code];
+  const icon = ICON_BY_CODE[code] ?? "⚠";
   const showTellsightCta =
     code === "monthly-budget-exhausted" && isTellsightDemoUrlConfigured();
   const nextStepText =

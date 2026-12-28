@@ -4,6 +4,7 @@ import {
   ExtractionError,
   STATUS_BY_CODE,
   toErrorResponse,
+  type ExtractionErrorCode,
 } from "./errors";
 import { EXTRACTION_MAX_TOKENS } from "./claude";
 
@@ -23,6 +24,15 @@ describe("describeError", () => {
     expect(describeError("invoice-too-long").message).toContain(
       EXTRACTION_MAX_TOKENS.toLocaleString("en-US"),
     );
+  });
+});
+
+describe("describeError on a code it doesn't know", () => {
+  it("falls back to a general message", () => {
+    const desc = describeError("from-a-newer-deploy" as ExtractionErrorCode);
+    expect(desc.title).toBe("Something went wrong");
+    expect(desc.message).toBeTruthy();
+    expect(desc.nextStep).toContain("Reload");
   });
 });
 
